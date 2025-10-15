@@ -1,0 +1,604 @@
+openapi: 3.0.3
+info:
+  title: OrionX API
+  description: OrionX 反洗钱合规管理系统 RESTful API
+  version: 1.0.0
+  contact:
+    name: OrionX Team
+    email: support@orionx.com
+
+servers:
+  - url: http://localhost:8000/api/v1
+    description: 本地开发环境
+  - url: https://api.orionx.com/api/v1
+    description: 生产环境
+
+tags:
+  - name: OFAC
+    description: OFAC 数据管理接口
+  - name: Screening
+    description: 制裁筛查接口
+  - name: SDN
+    description: SDN 数据查询接口
+  - name: System
+    description: 系统管理接口
+
+paths:
+  /ofac/download:
+    post:
+      tags:
+        - OFAC
+      summary: 下载 OFAC 数据
+      operationId: downloadOfacData
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DownloadRequest'
+      responses:
+        '200':
+          description: 下载成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DownloadResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /ofac/downloads:
+    get:
+      tags:
+        - OFAC
+      summary: 查询下载历史
+      operationId: getDownloadHistory
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 查询成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DownloadHistoryResponse'
+
+  /ofac/validate:
+    post:
+      tags:
+        - OFAC
+      summary: 验证 OFAC 数据
+      operationId: validateOfacData
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValidationRequest'
+      responses:
+        '200':
+          description: 验证完成
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationResponse'
+
+  /ofac/ingest:
+    post:
+      tags:
+        - OFAC
+      summary: 解析并入库 OFAC 数据
+      operationId: ingestOfacData
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestRequest'
+      responses:
+        '200':
+          description: 入库成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestResponse'
+
+  /screening/check:
+    post:
+      tags:
+        - Screening
+      summary: 执行制裁筛查
+      operationId: performScreening
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScreeningRequest'
+      responses:
+        '200':
+          description: 筛查完成
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScreeningResponse'
+
+  /screening/batch:
+    post:
+      tags:
+        - Screening
+      summary: 批量筛查
+      operationId: batchScreening
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchScreeningRequest'
+      responses:
+        '200':
+          description: 批量筛查完成
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchScreeningResponse'
+
+  /screening/history:
+    get:
+      tags:
+        - Screening
+      summary: 查询筛查历史
+      operationId: getScreeningHistory
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: risk_level
+          in: query
+          schema:
+            type: string
+            enum: [CLEAR, LOW, MEDIUM, HIGH, CRITICAL]
+      responses:
+        '200':
+          description: 查询成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScreeningHistoryResponse'
+
+  /sdn/entries:
+    get:
+      tags:
+        - SDN
+      summary: 查询 SDN 条目列表
+      operationId: getSdnEntries
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [individual, entity, vessel]
+      responses:
+        '200':
+          description: 查询成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SdnEntriesResponse'
+
+  /sdn/entries/{uid}:
+    get:
+      tags:
+        - SDN
+      summary: 获取 SDN 详情
+      operationId: getSdnDetail
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 查询成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SdnDetailResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /database/stats:
+    get:
+      tags:
+        - System
+      summary: 获取数据库统计信息
+      operationId: getDatabaseStats
+      responses:
+        '200':
+          description: 查询成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatabaseStatsResponse'
+
+  /health:
+    get:
+      tags:
+        - System
+      summary: 健康检查
+      operationId: healthCheck
+      responses:
+        '200':
+          description: 系统健康
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+components:
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        default: 1
+        minimum: 1
+    
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        default: 20
+        minimum: 1
+        maximum: 100
+
+  schemas:
+    # 请求模型
+    DownloadRequest:
+      type: object
+      required:
+        - data_type
+      properties:
+        data_type:
+          type: string
+          enum: [sdn_enhanced, sdn_advanced, consolidated]
+        validate:
+          type: boolean
+          default: true
+        auto_load:
+          type: boolean
+          default: true
+
+    ValidationRequest:
+      type: object
+      required:
+        - file_path
+      properties:
+        file_path:
+          type: string
+        validation_type:
+          type: string
+          enum: [xsd, integrity, both]
+          default: both
+
+    IngestRequest:
+      type: object
+      required:
+        - file_path
+      properties:
+        file_path:
+          type: string
+        clear_existing:
+          type: boolean
+          default: false
+
+    Customer:
+      type: object
+      required:
+        - name
+        - type
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+          enum: [individual, entity, vessel]
+        date_of_birth:
+          type: string
+          format: date
+        nationality:
+          type: string
+        id_number:
+          type: string
+        address:
+          type: string
+
+    ScreeningConfig:
+      type: object
+      properties:
+        match_threshold:
+          type: integer
+          default: 85
+          minimum: 0
+          maximum: 100
+        enable_fuzzy:
+          type: boolean
+          default: true
+        enable_phonetic:
+          type: boolean
+          default: true
+        check_50_percent_rule:
+          type: boolean
+          default: true
+
+    ScreeningRequest:
+      type: object
+      required:
+        - customer
+      properties:
+        customer:
+          $ref: '#/components/schemas/Customer'
+        screening_config:
+          $ref: '#/components/schemas/ScreeningConfig'
+
+    BatchScreeningRequest:
+      type: object
+      required:
+        - customers
+      properties:
+        customers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Customer'
+        screening_config:
+          $ref: '#/components/schemas/ScreeningConfig'
+
+    # 响应模型
+    DownloadResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [success, error]
+        data:
+          type: object
+          properties:
+            download_id:
+              type: integer
+            file_name:
+              type: string
+            file_size:
+              type: integer
+            md5_hash:
+              type: string
+            download_time:
+              type: string
+              format: date-time
+            record_count:
+              type: integer
+            validation_status:
+              type: string
+        message:
+          type: string
+
+    DownloadHistoryResponse:
+      type: object
+      properties:
+        status:
+          type: string
+        data:
+          type: object
+          properties:
+            total:
+              type: integer
+            page:
+              type: integer
+            limit:
+              type: integer
+            downloads:
+              type: array
+              items:
+                type: object
+
+    ValidationResponse:
+      type: object
+      properties:
+        status:
+          type: string
+        data:
+          type: object
+          properties:
+            validation_status:
+              type: boolean
+            errors:
+              type: array
+              items:
+                type: string
+            record_count:
+              type: integer
+
+    IngestResponse:
+      type: object
+      properties:
+        status:
+          type: string
+        data:
+          type: object
+          properties:
+            loaded_count:
+              type: integer
+            duration:
+              type: number
+
+    ScreeningMatch:
+      type: object
+      properties:
+        sdn_uid:
+          type: integer
+        sdn_name:
+          type: string
+        match_score:
+          type: number
+        match_type:
+          type: string
+        sdn_type:
+          type: string
+        programs:
+          type: array
+          items:
+            type: string
+
+    ScreeningResponse:
+      type: object
+      properties:
+        status:
+          type: string
+        data:
+          type: object
+          properties:
+            screening_id:
+              type: string
+            customer_name:
+              type: string
+            screening_time:
+              type: string
+              format: date-time
+            risk_level:
+              type: string
+              enum: [CLEAR, LOW, MEDIUM, HIGH, CRITICAL]
+            match_found:
+              type: boolean
+            matches:
+              type: array
+              items:
+                $ref: '#/components/schemas/ScreeningMatch'
+
+    BatchScreeningResponse:
+      type: object
+      properties:
+        status:
+          type: string
+        data:
+          type: object
+          properties:
+            total:
+              type: integer
+            results:
+              type: array
+              items:
+                type: object
+
+    ScreeningHistoryResponse:
+      type: object
+      properties:
+        status:
+          type: string
+        data:
+          type: object
+
+    SdnEntriesResponse:
+      type: object
+      properties:
+        status:
+          type: string
+        data:
+          type: object
+          properties:
+            total:
+              type: integer
+            page:
+              type: integer
+            limit:
+              type: integer
+            entries:
+              type: array
+              items:
+                type: object
+
+    SdnDetailResponse:
+      type: object
+      properties:
+        status:
+          type: string
+        data:
+          type: object
+
+    DatabaseStatsResponse:
+      type: object
+      properties:
+        status:
+          type: string
+        data:
+          type: object
+          properties:
+            total_sdn_entries:
+              type: integer
+            last_update:
+              type: string
+              format: date-time
+            entries_by_type:
+              type: object
+            entries_by_program:
+              type: object
+
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [healthy, unhealthy]
+        database:
+          type: string
+        version:
+          type: string
+        uptime:
+          type: integer
+
+    ErrorResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [error]
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details:
+              type: object
+
+  responses:
+    BadRequest:
+      description: 请求参数错误
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    
+    NotFound:
+      description: 资源不存在
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    
+    InternalError:
+      description: 内部服务器错误
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
