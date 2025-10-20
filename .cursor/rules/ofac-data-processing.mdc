@@ -1,0 +1,434 @@
+---
+globs: src/modules/ofac_*.py,scripts/*ofac*.py
+description: OFAC 数据下载、解析、验证、入库规范
+---
+
+# OFAC 数据处理规范
+
+## 数据处理流程
+
+OFAC 数据处理遵循以下标准流程：
+1. **下载 (Download)** → 2. **验证 (Validate)** → 3. **解析 (Parse)** → 4. **入库 (Load)** → 5. **审计 (Audit)**
+
+## 核心模块
+
+### 1. 下载器 (Downloader)
+**文件**: [src/modules/ofac_downloader.py](mdc:src/modules/ofac_downloader.py)
+
+```python
+from src.modules.ofac_downloader import OFACDownloader
+
+downloader = OFACDownloader()
+
+# 下载单个文件
+result = downloader.download_file(
+    url="https://sanctionslistservice.ofac.treas.gov/...",
+    filename="SDN_ENHANCED.ZIP",
+    extract=True  # 自动解压
+)
+
+# 下载所有配置的文件
+results = downloader.download_all()
+```
+
+**关键功能**:
+- 自动下载 ZIP 文件并解压
+- 验证文件大小和哈希（如提供）
+- 记录下载历史到数据库
+- 支持断点续传（可选）
+
+### 2. 验证器 (Validator)
+**文件**: [src/modules/ofac_validator.py](mdc:src/modules/ofac_validator.py)
+
+```python
+from src.modules.ofac_validator import OFACValidator
+
+validator = OFACValidator()
+
+# XSD 架构验证
+is_valid = validator.validate_with_xsd(
+    xml_path="data/full/SDN_ENHANCED.XML",
+    xsd_path="schemas/ENHANCED_XML.xsd"
+)
+
+# 业务完整性验证
+issues = validator.validate_integrity(xml_path)
+# 检查：记录计数、必填字段、数据格式等
+```
+
+**验证类型**:
+1. **XSD 架构验证**: 确保 XML 结构符合官方架构
+2. **记录计数验证**: 验证条目数量与预期一致
+3. **必填字段验证**: 检查关键字段是否存在
+4. **数据格式验证**: 验证日期、UID 等格式
+
+### 3. 解析器 (Parsers)
+
+#### Enhanced XML 解析器
+**文件**: [src/modules/ofac_parser_enhanced.py](mdc:src/modules/ofac_parser_enhanced.py)
+
+```python
+from src.modules.ofac_parser_enhanced import OFACEnhancedXMLParser
+
+parser = OFACEnhancedXMLParser("data/full/SDN_ENHANCED.XML")
+
+# 解析所有条目
+entries = parser.parse_all()  # 返回 List[SDNEntry]
+
+# SDNEntry 数据类
+@dataclass
+class SDNEntry:
+    uid: int
+    first_name: str
+    last_name: str
+    title: str
+    sdn_type: str  # individual/entity/vessel
+    remarks: str
+    programs: List[str]
+    aliases: List[Alias]
+    addresses: List[Address]
+    # ... 其他字段
+```
+
+#### Advanced XML 解析器
+**文件**: [src/modules/ofac_parser_advanced.py](mdc:src/modules/ofac_parser_advanced.py)
+
+```python
+from src.modules.ofac_parser_advanced import OFACAdvancedXMLParser
+
+parser = OFACAdvancedXMLParser("data/full/SDN_ADVANCED.XML")
+
+# 解析 DistinctParties
+parties = parser.get_parties()
+
+# 解析 ProfileRelationships
+relationships = parser.get_relationships()
+
+# 解析 Locations
+locations = parser.get_locations()
+
+# 解析 IDRegDocuments
+documents = parser.get_documents()
+```
+
+**Advanced 数据结构**:
+- `DistinctParties` → `ofac_parties`
+- `ProfileRelationships` → `ofac_party_relationships`
+- `Locations` → `ofac_locations` + `ofac_party_locations`
+- `IDRegDocuments` → `ofac_party_documents`
+
+### 4. 加载器 (Loader)
+**文件**: [src/modules/ofac_loader_pg.py](mdc:src/modules/ofac_loader_pg.py)
+
+```python
+from src.modules.ofac_loader_pg import OFACDataLoaderPG
+
+loader = OFACDataLoaderPG()
+
+# 加载 SDN 主表
+count = loader.load_sdn_entries(
+    entries=entries,
+    publication_id=pub_id,
+    data_source="SDN_ENHANCED",
+    list_type="SDN"
+)
+
+# 同步到 ofac_parties
+parties_count = loader.sync_parties_from_sdn()
+
+# 加载地点映射
+locations_count = loader.load_party_locations_from_addresses()
+
+# 加载关系
+relationships_count = loader.load_party_relationships(relationships)
+```
+
+**加载策略**:
+- 使用 `ON CONFLICT ... DO UPDATE` 实现 upsert
+- 批量插入提高性能（默认 1000 条/批）
+- 事务保护确保数据一致性
+- 记录加载统计和错误
+
+### 5. 工作流编排 (Workflow)
+**文件**: [src/modules/ofac_workflow.py](mdc:src/modules/ofac_workflow.py)
+
+```python
+from src.modules.ofac_workflow import OFACWorkflow
+
+workflow = OFACWorkflow()
+
+# 运行完整流程
+result = workflow.run_full_workflow(
+    validate_xsd=True,  # 是否执行 XSD 验证
+    clear_existing=False  # 是否清空现有数据
+)
+
+# 结果包含
+result = {
+    'download': {...},
+    'validation': {...},
+    'parse': {...},
+    'load': {...},
+    'audit': {...}
+}
+```
+
+**工作流步骤**:
+1. 下载所有配置的 OFAC 文件
+2. XSD 架构验证（可选）
+3. 解析 XML 数据
+4. 创建 publication 记录
+5. 加载到数据库
+6. 生成审计报告
+
+## 数据源配置
+
+### config.yaml 配置
+**文件**: [config/config.yaml](mdc:config/config.yaml)
+
+```yaml
+ofac:
+  data_sources:
+    - name: "SDN_ENHANCED"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ENHANCED.ZIP"
+      type: "enhanced"
+      description: "增强版SDN数据"
+      
+    - name: "SDN_ADVANCED"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.ZIP"
+      type: "advanced"
+      description: "高级版SDN数据"
+      
+    - name: "CONSOLIDATED"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/CONSOLIDATED.XML"
+      type: "consolidated"
+      description: "综合制裁名单"
+
+  schemas:
+    enhanced: "schemas/ENHANCED_XML.xsd"
+    advanced: "schemas/ADVANCED_XML.xsd"
+    standard: "schemas/XML.xsd"
+```
+
+## 数据映射规范
+
+### Enhanced XML → 数据库
+```python
+# SDN Entry → ofac_sdn_entries
+{
+    'uid': entry.uid,
+    'first_name': entry.first_name,
+    'last_name': entry.last_name,
+    'title': entry.title,
+    'sdn_type': entry.sdn_type.lower(),  # 统一小写
+    'remarks': entry.remarks,
+    'data_source': 'SDN_ENHANCED',
+    'list_type': 'SDN',
+    'publication_id': pub_id
+}
+
+# SDN Entry → ofac_parties
+{
+    'party_type': entry.sdn_type.lower(),
+    'primary_name': f"{entry.first_name} {entry.last_name}".strip(),
+    'data_source': 'SDN_ENHANCED',
+    'external_ref': str(entry.uid),
+    'list_type': 'SDN',
+    'publication_id': pub_id
+}
+```
+
+### Advanced XML → 数据库
+```python
+# DistinctParty → ofac_parties
+{
+    'party_type': map_party_type(party['PartyTypeID']),
+    'primary_name': party['PrimaryName'],
+    'data_source': 'SDN_ADVANCED',
+    'external_ref': party['ID'],
+    'list_type': 'SDN',
+    'publication_id': pub_id
+}
+
+# Location → ofac_locations + ofac_party_locations
+# IDRegDocument → ofac_party_documents
+# ProfileRelationship → ofac_party_relationships
+```
+
+## 自动化任务
+
+### 每日导入脚本
+**文件**: [scripts/daily_ofac_import.py](mdc:scripts/daily_ofac_import.py)
+
+```python
+# 执行每日导入
+python scripts/daily_ofac_import.py
+
+# 或使用 Shell 脚本
+bash scripts/run_daily_import.sh
+```
+
+### APScheduler 定时任务
+在 [backend/main.py](mdc:backend/main.py) 中配置：
+
+```python
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+scheduler = AsyncIOScheduler()
+
+# 每天凌晨 2 点执行
+scheduler.add_job(
+    run_ofac_import,
+    'cron',
+    hour=2,
+    minute=0,
+    id='daily_ofac_import'
+)
+
+scheduler.start()
+```
+
+## 审计与日志
+
+### 审计报告生成
+每次导入完成后自动生成审计报告：
+
+```markdown
+# OFAC 导入审计报告
+
+## 导入摘要
+- 总条目数: 18,245
+- 总实体数: 36,933
+- 耗时: 45.2 秒
+
+## 数据源详情
+### ✅ SDN_ENHANCED
+- 状态: success
+- 条目数: 18,245
+- 实体数: 18,245
+
+## 验证结果
+- XSD 验证: ✅ 通过
+- 记录计数: ✅ 一致
+- 必填字段: ✅ 完整
+
+## 数据库统计
+- ofac_parties: 36,933
+- ofac_sdn_entries: 18,611
+- ofac_party_locations: 16,273
+```
+
+### 日志规范
+```python
+from loguru import logger
+
+# 关键步骤日志
+logger.info("开始下载 OFAC 数据: source={}", source_name)
+logger.info("✅ 下载完成: 文件大小={} MB", file_size_mb)
+logger.warning("⚠️ 验证警告: 记录数不匹配")
+logger.error("❌ 解析失败: {}", error_message)
+```
+
+## 错误处理
+
+### 常见错误及处理
+
+1. **下载失败**
+```python
+try:
+    downloader.download_file(url, filename)
+except requests.exceptions.Timeout:
+    logger.error("下载超时，请检查网络连接")
+    # 重试逻辑
+except Exception as e:
+    logger.error(f"下载失败: {e}")
+```
+
+2. **XSD 验证失败**
+```python
+if not validator.validate_with_xsd(xml_path, xsd_path):
+    logger.error("XSD 验证失败，数据可能不完整")
+    # 决定是否继续处理
+```
+
+3. **解析错误**
+```python
+try:
+    entries = parser.parse_all()
+except Exception as e:
+    logger.error(f"解析失败: {e}")
+    # 记录错误并跳过
+```
+
+4. **入库冲突**
+```python
+# 使用 ON CONFLICT 处理重复数据
+INSERT INTO ofac_parties (...)
+VALUES (...)
+ON CONFLICT (data_source, external_ref) 
+DO UPDATE SET
+    primary_name = EXCLUDED.primary_name,
+    updated_at = CURRENT_TIMESTAMP
+```
+
+## 性能优化
+
+### 批量处理
+```python
+# ✅ 批量插入（高效）
+from psycopg2.extras import execute_batch
+
+execute_batch(
+    cur,
+    "INSERT INTO table (...) VALUES (...)",
+    data,
+    page_size=1000
+)
+
+# ❌ 逐条插入（低效）
+for item in data:
+    cur.execute("INSERT INTO table ...")
+```
+
+### 内存优化
+```python
+# 对于大文件，使用流式解析
+# 避免一次性加载所有数据到内存
+
+# ✅ 分批处理
+for i in range(0, len(entries), batch_size):
+    batch = entries[i:i + batch_size]
+    loader.load_batch(batch)
+
+# ❌ 一次性处理全部
+loader.load_all(entries)  # 可能导致内存溢出
+```
+
+## 测试与验证
+
+### 手动测试流程
+```bash
+# 1. 下载测试
+python -m src.modules.ofac_downloader
+
+# 2. 验证测试
+python -m src.modules.ofac_validator
+
+# 3. 解析测试
+python -m src.modules.ofac_parser_enhanced
+
+# 4. 完整流程测试
+python scripts/test_ofac_workflow.py
+```
+
+### 数据一致性检查
+```sql
+-- 检查 parties 与 sdn_entries 一致性
+SELECT 
+    (SELECT COUNT(*) FROM ofac_parties WHERE data_source='SDN_ENHANCED') as parties_count,
+    (SELECT COUNT(*) FROM ofac_sdn_entries WHERE data_source='SDN_ENHANCED') as sdn_count;
+
+-- 检查地点映射完整性
+SELECT COUNT(DISTINCT party_id) 
+FROM ofac_party_locations;
+```

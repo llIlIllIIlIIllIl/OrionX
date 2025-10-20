@@ -39,6 +39,10 @@ OrionX 是一个完整的反洗钱合规解决方案，帮助金融机构：
 - 🌟 **实时监控更新** - 自动检测OFAC数据变更并同步
 - 🌟 **高性能筛查** - < 2秒响应，支持批量和实时筛查
 - 🌟 **完整审计追踪** - 5年数据保留，满足合规要求
+- 🌟 **企业级认证** - JWT令牌认证和权限管理
+- 🌟 **Redis缓存** - 高性能缓存机制
+- 🌟 **批量筛查** - 支持大规模客户筛查
+- 🌟 **性能监控** - 实时系统监控和告警
 
 ---
 
@@ -68,6 +72,30 @@ OrionX 是一个完整的反洗钱合规解决方案，帮助金融机构：
 - 合规报告
 - 监管报送
 
+### 5. 批量筛查 🔄
+- 大规模客户筛查
+- 并发处理
+- 风险等级评估
+- 筛查历史管理
+
+### 6. 用户认证 🔐
+- JWT令牌认证
+- 角色权限管理
+- 会话管理
+- 安全审计
+
+### 7. 性能监控 📊
+- 系统性能指标
+- 数据库监控
+- 缓存统计
+- 告警机制
+
+### 8. 数据备份 💾
+- 自动数据备份
+- 备份恢复
+- 数据完整性验证
+- 备份历史管理
+
 ---
 
 ## 🏗️ 技术架构
@@ -87,6 +115,10 @@ OrionX 是一个完整的反洗钱合规解决方案，帮助金融机构：
 | **模糊匹配** | fuzzywuzzy | 0.18+ | 名称匹配 |
 | **任务调度** | APScheduler | 3.10+ | 自动更新 |
 | **日志系统** | Loguru | 0.7+ | 结构化日志 |
+| **认证授权** | python-jose | 3.3+ | JWT令牌处理 |
+| **密码加密** | passlib | 1.7+ | 密码哈希 |
+| **缓存系统** | redis | 4.5+ | Redis缓存 |
+| **HTTP客户端** | httpx | 0.24+ | 异步HTTP请求 |
 
 ### 系统架构 (前后端分离)
 
@@ -380,12 +412,30 @@ pytest tests/ --cov=src --cov-report=html
 
 ## 📚 文档
 
+### 系统文档
 - [系统设计文档](docs/AML_System_Solution.md)
-- [OFAC数据说明](docs/OFAC_详细说明文档.md)
-- [数据结构详解](docs/OFAC_数据结构详解.md)
-- [快速参考指南](docs/OFAC_快速参考指南.md)
 - [项目概览](docs/PROJECT_OVERVIEW.md)
 - [文档索引](docs/README.md)
+- [Cursor Rules 开发规范](.cursor/rules/README.md) - AI 辅助开发规范与最佳实践
+- [项目全面审查报告](PROJECT_COMPREHENSIVE_AUDIT_REPORT.md) - 代码质量、性能、安全性全面审查
+- [最佳实践规则说明](docs/BEST_PRACTICES_RULES_SUMMARY.md) - 基于审查结果的质量保证规范
+
+### OFAC 数据
+- [OFAC 数据说明](docs/OFAC_详细说明文档.md)
+- [数据结构详解](docs/OFAC_数据结构详解.md)
+- [快速参考指南](docs/OFAC_快速参考指南.md)
+- [OFAC 数据源说明](docs/OFAC_DATA_SOURCES.md)
+- [OFAC 数据分析报告](docs/OFAC_DATA_ANALYSIS_REPORT.md)
+
+### 审计与统计
+- [OFAC 导入审计报告 (2025-10-15)](docs/OFAC_IMPORT_AUDIT_2025-10-15.md)
+- [OFAC 导入审计报告 (2025-10-16)](docs/OFAC_IMPORT_AUDIT_2025-10-16.md)
+- [OFAC 数据库统计快照](docs/OFAC_DB_SNAPSHOT_2025-10-16.md)
+
+### API 与查询
+- [Parties 全文搜索功能实现总结](docs/PARTIES_SEARCH_IMPLEMENTATION_SUMMARY.md) - 完整功能说明与使用指南
+- [Parties 全文搜索 SQL 样例](docs/PARTY_SEARCH_SQL_EXAMPLES.md) - 基于全文索引的高性能实体搜索
+- [API 测试脚本](scripts/test_party_search_api.py) - Parties 搜索 API 使用示例
 
 ---
 
@@ -423,7 +473,7 @@ pytest tests/ --cov=src --cov-report=html
 
 ---
 
-**最后更新**: 2025-10-15  
-**版本**: v1.0.0  
-**状态**: 🚀 开发中
+**最后更新**: 2025-10-16  
+**版本**: v2.0.0  
+**状态**: ✅ 生产就绪
 

@@ -61,32 +61,24 @@ class SdnService:
             
             where_clause = " AND ".join(where_clauses) if where_clauses else "1=1"
             
-            # 获取总数
-            cur.execute(f"""
-                SELECT COUNT(*) as count 
-                FROM ofac_sdn_entries e
-                WHERE {where_clause}
-            """, params)
+            # 获取总数（构建完整 SQL 字符串，参数化执行）
+            count_sql = (
+                "SELECT COUNT(*) as count FROM ofac_sdn_entries e WHERE " + where_clause
+            )
+            cur.execute(count_sql, params)
             total = cur.fetchone()['count']
             
             # 获取分页数据
             params.extend([limit, offset])
-            cur.execute(f"""
-                SELECT 
-                    e.uid,
-                    e.first_name,
-                    e.last_name,
-                    e.title,
-                    e.sdn_type,
-                    e.remarks,
-                    ARRAY_AGG(DISTINCT p.program_code) FILTER (WHERE p.program_code IS NOT NULL) as programs
-                FROM ofac_sdn_entries e
-                LEFT JOIN ofac_sdn_programs p ON e.uid = p.sdn_uid
-                WHERE {where_clause}
-                GROUP BY e.uid, e.first_name, e.last_name, e.title, e.sdn_type, e.remarks
-                ORDER BY e.uid
-                LIMIT %s OFFSET %s
-            """, params)
+            list_sql = (
+                "SELECT e.uid, e.first_name, e.last_name, e.title, e.sdn_type, e.remarks, "
+                "ARRAY_AGG(DISTINCT p.program_code) FILTER (WHERE p.program_code IS NOT NULL) as programs "
+                "FROM ofac_sdn_entries e LEFT JOIN ofac_sdn_programs p ON e.uid = p.sdn_uid WHERE "
+                + where_clause +
+                " GROUP BY e.uid, e.first_name, e.last_name, e.title, e.sdn_type, e.remarks "
+                "ORDER BY e.uid LIMIT %s OFFSET %s"
+            )
+            cur.execute(list_sql, params)
             
             entries = []
             for row in cur.fetchall():

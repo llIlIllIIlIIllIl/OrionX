@@ -1,0 +1,75 @@
+---
+alwaysApply: true
+description: OrionX 项目架构与核心约定
+---
+
+# OrionX 项目架构规则
+
+## 项目概述
+OrionX 是一个反洗钱合规管理系统，专注于 OFAC 制裁名单筛查。采用前后端分离架构：
+- **后端**: FastAPI (Python 3.11+) - Port 8000
+- **前端**: Streamlit - Port 8501
+- **数据库**: PostgreSQL 13+
+
+## 核心技术栈
+- FastAPI + Uvicorn (异步 Web 框架)
+- PostgreSQL + psycopg2 (关系型数据库)
+- Streamlit (数据应用前端)
+- lxml (XML 解析与验证)
+- Loguru (结构化日志)
+- APScheduler (任务调度)
+
+## 项目结构
+```
+orionx/
+├── backend/               # FastAPI 后端服务
+│   ├── core/             # 核心配置
+│   ├── database/         # 数据库连接
+│   ├── models/           # Pydantic 数据模型
+│   ├── routers/          # API 路由
+│   ├── services/         # 业务逻辑层
+│   └── main.py           # 应用入口
+├── streamlit_app/        # Streamlit 前端
+│   ├── pages/            # 多页面应用
+│   ├── utils/            # 工具模块
+│   └── app.py            # 前端入口
+├── src/                  # 核心业务模块
+│   └── modules/          # OFAC 数据处理
+├── database/             # 数据库脚本
+│   ├── schema_new.sql    # 最新数据库架构
+│   └── init_db.py        # 数据库初始化
+├── config/               # 配置文件
+│   └── config.yaml       # 主配置
+├── scripts/              # 自动化脚本
+└── docs/                 # 项目文档
+
+## 关键文件说明
+- [backend/main.py](mdc:backend/main.py) - FastAPI 应用入口，包含 API 路由注册
+- [backend/database/connection.py](mdc:backend/database/connection.py) - PostgreSQL 连接池管理
+- [backend/core/config.py](mdc:backend/core/config.py) - 配置加载与验证
+- [database/schema_new.sql](mdc:database/schema_new.sql) - 最新数据库架构定义
+- [config/config.yaml](mdc:config/config.yaml) - 全局配置文件
+- [streamlit_app/utils/api_client.py](mdc:streamlit_app/utils/api_client.py) - 前端 API 客户端
+
+## 核心数据表
+- `ofac_parties` - 跨数据源聚合的实体表（支持全文搜索）
+- `ofac_sdn_entries` - SDN 主表（向后兼容）
+- `ofac_party_locations` - 实体地点映射
+- `ofac_party_documents` - 实体证件映射
+- `ofac_party_relationships` - 实体关系网络
+- `ofac_publications` - 数据发布批次追溯
+
+## 开发约定
+1. **中文优先**: 所有注释、文档、日志使用中文
+2. **类型提示**: Python 3.9+ 兼容的类型标注（使用 `Optional[str]` 而非 `str | None`）
+3. **JSDoc 风格**: 函数/类使用 JSDoc 格式文档注释
+4. **Loguru 日志**: 使用 `logger.info/error/debug` 而非 `print`
+5. **连接管理**: 使用 `with db_manager.get_cursor()` 自动释放连接
+6. **错误处理**: 明确区分预期错误（返回错误码）与异常（抛出 Exception）
+
+## API 规范
+- 基础路径: `/api/v1` (但实际路由可省略版本号)
+- OFAC 相关: `/ofac/*`
+- 筛查相关: `/screening/*`
+- 系统相关: `/health`, `/database/stats`
+- 响应格式: `{"status": "success/error", "data": {...}, "message": "..."}`

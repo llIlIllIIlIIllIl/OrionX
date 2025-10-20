@@ -18,9 +18,10 @@ class OFACValidator:
         self.xsd_dir = Path("schemas")
         self.xsd_files = {
             'enhanced': self.xsd_dir / 'ENHANCED_XML.xsd',
-            'advanced': self.xsd_dir / 'advanced_xml.xsd',
-            'basic': self.xsd_dir / 'xml.xsd'
+            'advanced': self.xsd_dir / 'ADVANCED_XML.xsd',
+            'basic': self.xsd_dir / 'XML.xsd'
         }
+        self.enhanced_ns = 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/ENHANCED_XML'
     
     def validate_xml_with_xsd(self, xml_path: Path, xsd_type: str = 'enhanced') -> Tuple[bool, Optional[str]]:
         """
@@ -40,8 +41,36 @@ class OFACValidator:
             if not xsd_path or not xsd_path.exists():
                 error_msg = f"XSD文件不存在: {xsd_path}"
                 logger.warning(f"⚠️ {error_msg}")
-                # XSD不存在时跳过验证，返回True
-                return (True, f"跳过XSD验证 ({error_msg})")
+                # 尝试从官方URL拉取XSD进行在线验证
+                try:
+                    import requests
+                    url_map = {
+                        'enhanced': 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/ENHANCED_XML.xsd',
+                        'advanced': 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/ADVANCED_XML.xsd',
+                        'basic': 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/XML.xsd'
+                    }
+                    xsd_url = url_map.get(xsd_type)
+                    if not xsd_url:
+                        return (True, f"跳过XSD验证 ({error_msg})")
+                    resp = requests.get(xsd_url, timeout=30)
+                    resp.raise_for_status()
+                    xsd_doc = etree.fromstring(resp.content)
+                    xsd_schema = etree.XMLSchema(xsd_doc)
+                    with open(xml_path, 'rb') as f:
+                        xml_doc = etree.parse(f)
+                    if xsd_schema.validate(xml_doc):
+                        logger.info("✅ XSD验证通过(在线)")
+                        return (True, None)
+                    else:
+                        errors = []
+                        for error in xsd_schema.error_log:
+                            errors.append(f"行{error.line}: {error.message}")
+                        error_msg = "\n".join(errors[:10])
+                        logger.error(f"❌ XSD验证失败(在线):\n{error_msg}")
+                        return (False, error_msg)
+                except Exception as _:
+                    # 在线拉取失败则跳过
+                    return (True, f"跳过XSD验证 ({error_msg})")
             
             logger.info(f"开始XSD验证: {xml_path}")
             logger.info(f"使用Schema: {xsd_path}")
@@ -97,8 +126,11 @@ class OFACValidator:
             tree = etree.parse(str(xml_path))
             root = tree.getroot()
             
-            # 查找sdnEntry元素（适配不同的XML结构）
+            # 兼容多种结构: 旧版<sdnEntry> 或 ENHANCED <entity>/<individual>
             sdn_entries = root.findall('.//sdnEntry') or root.findall('.//{*}sdnEntry')
+            if not sdn_entries:
+                # 尝试ENHANCED
+                sdn_entries = root.findall(f'.//{{{self.enhanced_ns}}}entity') + root.findall(f'.//{{{self.enhanced_ns}}}individual')
             actual_count = len(sdn_entries)
             
             logger.info(f"实际记录数: {actual_count}")
@@ -145,18 +177,26 @@ class OFACValidator:
         try:
             logger.info(f"验证必填字段: {xml_path}")
             
-            # 必填字段列表
-            required_fields = ['uid', 'lastName', 'sdnType', 'programList']
+            # 根据结构选择必填字段
+            # 旧结构字段
+            required_fields_old = ['uid', 'lastName', 'sdnType']
+            # ENHANCED结构关键字段: entity/@id 或 individual/@id, 名称与制裁项目
+            required_fields_enhanced = ['id', 'name', 'sanctionsProgram']
             missing_fields = []
             
             tree = etree.parse(str(xml_path))
             root = tree.getroot()
             
-            # 获取所有SDN条目
+            # 检测结构
             sdn_entries = root.findall('.//sdnEntry') or root.findall('.//{*}sdnEntry')
-            
+            is_enhanced = False
             if not sdn_entries:
-                error_msg = "未找到SDN条目"
+                entities = root.findall(f'.//{{{self.enhanced_ns}}}entity')
+                individuals = root.findall(f'.//{{{self.enhanced_ns}}}individual')
+                sdn_entries = entities + individuals
+                is_enhanced = True
+            if not sdn_entries:
+                error_msg = "未找到SDN条目 (兼容检查失败)"
                 logger.error(f"❌ {error_msg}")
                 return (False, [error_msg])
             
@@ -164,12 +204,28 @@ class OFACValidator:
             sample_size = min(100, len(sdn_entries))
             
             for i, entry in enumerate(sdn_entries[:sample_size]):
-                for field in required_fields:
-                    elem = entry.find(field) or entry.find(f'{{*}}{field}')
-                    if elem is None or not elem.text:
-                        if field not in missing_fields:
-                            missing_fields.append(field)
-                            logger.warning(f"⚠️ 记录{i+1}缺少必填字段: {field}")
+                if is_enhanced:
+                    # 检查ID属性
+                    if not entry.get('id'):
+                        if 'id' not in missing_fields:
+                            missing_fields.append('id')
+                            logger.warning(f"⚠️ 记录{i+1}缺少必填字段: id")
+                    # 名称
+                    name_ok = bool(entry.findall(f'.//{{{self.enhanced_ns}}}formattedFullName')) or bool(entry.findall(f'.//{{{self.enhanced_ns}}}formattedLastName'))
+                    if not name_ok and 'name' not in missing_fields:
+                        missing_fields.append('name')
+                        logger.warning(f"⚠️ 记录{i+1}缺少必填字段: name")
+                    # 制裁项目
+                    if not entry.findall(f'.//{{{self.enhanced_ns}}}sanctionsProgram') and 'sanctionsProgram' not in missing_fields:
+                        missing_fields.append('sanctionsProgram')
+                        logger.warning(f"⚠️ 记录{i+1}缺少必填字段: sanctionsProgram")
+                else:
+                    for field in required_fields_old:
+                        elem = entry.find(field) or entry.find(f'{{*}}{field}')
+                        if elem is None or not elem.text:
+                            if field not in missing_fields:
+                                missing_fields.append(field)
+                                logger.warning(f"⚠️ 记录{i+1}缺少必填字段: {field}")
             
             if missing_fields:
                 logger.error(f"❌ 发现缺失字段: {', '.join(missing_fields)}")

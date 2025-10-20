@@ -12,13 +12,17 @@ import sys
 # 添加项目根目录到路径
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
+import time
 from streamlit_app.utils.api_client import api_client
+from streamlit_app.utils import render_health_banner, render_env_banner
 
 
 def render_ofac_download_page():
     """渲染 OFAC 数据下载页面"""
     
     st.title("📥 OFAC 数据下载")
+    render_health_banner()
+    render_env_banner()
     
     # 创建Tab
     tab1, tab2, tab3 = st.tabs([
@@ -115,44 +119,81 @@ def render_download_tab():
     
     # 下载按钮
     st.markdown("---")
+
+    if 'downloading' not in st.session_state:
+        st.session_state['downloading'] = False
     
-    if st.button("🚀 开始下载", type="primary", use_container_width=True):
+    download_disabled = st.session_state['downloading']
+    
+    if st.button("🚀 开始下载", type="primary", use_container_width=True, disabled=download_disabled):
+        st.session_state['downloading'] = True
+        progress = st.progress(0)
+        progress.progress(10)
+        st.info("已触发下载任务…")
         with st.spinner("正在下载 OFAC 数据..."):
-            try:
-                response = api_client.download_ofac_data(
-                    data_type=data_type,
-                    validate=validate,
-                    auto_load=auto_load
-                )
-                
-                if response['status'] == 'success':
-                    data = response['data']
-                    
-                    st.success(f"✅ {response.get('message', '下载成功')}")
-                    
-                    # 显示下载信息
-                    st.markdown("### 📋 下载详情")
-                    
-                    col_a, col_b, col_c = st.columns(3)
-                    
-                    with col_a:
-                        st.metric("下载ID", data['download_id'])
-                        st.metric("文件名", data['file_name'])
-                    
-                    with col_b:
-                        file_size_mb = data['file_size'] / (1024 * 1024)
-                        st.metric("文件大小", f"{file_size_mb:.2f} MB")
-                        st.metric("MD5校验", data['md5_hash'][:16] + "...")
-                    
-                    with col_c:
-                        st.metric("记录数", data.get('record_count', 'N/A'))
-                        st.metric("验证状态", data.get('validation_status', 'N/A'))
-                
-                else:
-                    st.error(f"❌ 下载失败: {response.get('message', '未知错误')}")
-            
-            except Exception as e:
-                st.error(f"❌ 下载失败: {str(e)}")
+            last_err = None
+            response = None
+            for _ in range(3):
+                try:
+                    # 分段推进：40→70→100（成功后）
+                    progress.progress(40)
+                    response = api_client.download_ofac_data(
+                        data_type=data_type,
+                        validate=validate,
+                        auto_load=auto_load,
+                        timeout=60.0
+                    )
+                    break
+                except Exception as e:
+                    last_err = e
+                    time.sleep(0.8)
+                    progress.progress(min(90, progress._prog + 15) if hasattr(progress, '_prog') else 70)
+            if response and response.get('status') == 'success':
+                progress.progress(100)
+                data = response['data']
+                st.success(f"✅ {response.get('message', '下载成功')}")
+                st.markdown("### 📋 下载详情")
+                col_a, col_b, col_c = st.columns(3)
+                with col_a:
+                    st.metric("下载ID", data['download_id'])
+                    st.metric("文件名", data['file_name'])
+                with col_b:
+                    file_size_mb = data['file_size'] / (1024 * 1024)
+                    st.metric("文件大小", f"{file_size_mb:.2f} MB")
+                    st.metric("MD5校验", data['md5_hash'][:16] + "...")
+                with col_c:
+                    st.metric("记录数", data.get('record_count', 'N/A'))
+                    st.metric("验证状态", data.get('validation_status', 'N/A'))
+                # 成功后自动切换到下载历史并刷新
+                st.session_state['downloading'] = False
+                st.info("正在跳转到下载历史...")
+                st.rerun()
+            elif response:
+                progress.progress(100)
+                st.session_state['downloading'] = False
+                st.error(f"❌ 下载失败: {response.get('message', '未知错误')}")
+            else:
+                progress.progress(100)
+                st.session_state['downloading'] = False
+                st.warning(f"下载暂不可用，请稍后重试。原因: {last_err}")
+
+    # 实时进度展示（轮询后端进度端点）
+    if st.session_state.get('downloading'):
+        plc = st.empty()
+        try:
+            import requests
+            resp = requests.get(f"{api_client.base_url}/ofac/download/progress", timeout=1, proxies={"http": None, "https": None})
+            if resp.ok:
+                data = resp.json().get('data', {})
+                if data.get('running'):
+                    downloaded = data.get('downloaded', 0)
+                    total = data.get('total', 0)
+                    if total > 0:
+                        plc.info(f"进度: {downloaded/1024/1024:.2f} / {total/1024/1024:.2f} MB")
+                    else:
+                        plc.info(f"已下载: {downloaded/1024/1024:.2f} MB")
+        except Exception:
+            pass
 
 
 def render_history_tab():
@@ -173,11 +214,27 @@ def render_history_tab():
     page_size = st.selectbox("每页显示", [10, 20, 50, 100], index=1, key="download_page_size")
     
     try:
-        # 调用 API
-        response = api_client.get_download_history(
-            page=st.session_state.download_page,
-            limit=page_size
-        )
+        # 调用 API（轻量重试 + 短期缓存）
+        last_err = None
+        response = None
+        cache_key = f"download_history_{st.session_state.download_page}_{page_size}"
+        if 'download_cache' not in st.session_state:
+            st.session_state['download_cache'] = {}
+        cache_bucket = st.session_state['download_cache']
+        if cache_key in cache_bucket:
+            response = cache_bucket[cache_key]
+        else:
+            for _ in range(3):
+                try:
+                    response = api_client.get_download_history(
+                        page=st.session_state.download_page,
+                        limit=page_size
+                    )
+                    cache_bucket[cache_key] = response
+                    break
+                except Exception as e:
+                    last_err = e
+                    time.sleep(0.6)
         
         if response['status'] == 'success':
             data = response['data']
@@ -251,10 +308,9 @@ def render_history_tab():
                 with col_stat3:
                     total_size = df['file_size_mb'].sum()
                     st.metric("总下载量", f"{total_size:.2f} MB")
-            
             else:
                 st.info("暂无下载历史记录")
-    
+        
     except Exception as e:
         st.error(f"❌ 加载下载历史失败: {str(e)}")
 

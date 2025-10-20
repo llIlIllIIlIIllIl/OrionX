@@ -27,17 +27,17 @@ source venv/bin/activate
 echo "📥 检查依赖包..."
 pip install -q -r requirements.txt
 
-# 检查后端服务
-echo "🔍 检查后端服务连接..."
-if ! curl -s http://localhost:8000/api/v1/health > /dev/null 2>&1; then
-    echo "⚠️  警告: 后端服务未运行"
-    echo "💡 请先运行: ./start_backend.sh"
-    echo ""
-    read -p "是否继续启动前端? (y/N): " continue_start
-    if [[ $continue_start != "y" && $continue_start != "Y" ]]; then
-        exit 0
-    fi
-fi
+echo "🔍 等待后端服务就绪 (/api/v1/health)..."
+ATTEMPTS=0
+MAX_ATTEMPTS=30
+until curl -s http://localhost:8000/api/v1/health > /dev/null 2>&1; do
+  ATTEMPTS=$((ATTEMPTS+1))
+  if [ $ATTEMPTS -ge $MAX_ATTEMPTS ]; then
+    echo "⚠️  后端未就绪，已等待 ${MAX_ATTEMPTS}s。继续启动前端（页面会显示等待提示）。"
+    break
+  fi
+  sleep 1
+done
 
 # 启动前端服务
 echo "🚀 启动 Streamlit 前端服务..."

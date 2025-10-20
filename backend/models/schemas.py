@@ -279,6 +279,34 @@ class SdnEntriesResponse(BaseResponse):
     data: SdnEntriesData
 
 
+# ============================================================================
+# 概览视图模型（ofac_sdn_overview）
+# ============================================================================
+
+class OverviewItem(BaseModel):
+    """概览行"""
+    uid: int
+    full_name: str
+    sdn_type: str
+    alias_count: int
+    address_count: int
+    programs: str
+
+
+class OverviewData(BaseModel):
+    """概览数据"""
+    total: int
+    page: int
+    limit: int
+    items: List[OverviewItem]
+
+
+class OverviewResponse(BaseResponse):
+    """概览响应"""
+    status: str = "success"
+    data: OverviewData
+
+
 class SdnDetailResponse(BaseResponse):
     """SDN 详情响应"""
     status: str = "success"
@@ -317,4 +345,53 @@ class HealthResponse(BaseModel):
     database: str
     version: str
     uptime: int
+
+
+# ============================================================================
+# Parties 全文搜索模型
+# ============================================================================
+
+class PartySearchRequest(BaseModel):
+    """Parties 搜索请求"""
+    query: str = Field(..., description="搜索关键词", min_length=1)
+    data_source: Optional[str] = Field(None, description="数据源过滤: SDN_ENHANCED/SDN_ADVANCED/CONSOLIDATED")
+    list_type: Optional[str] = Field(None, description="列表类型过滤: SDN/CONSOLIDATED")
+    party_type: Optional[str] = Field(None, description="实体类型过滤: individual/entity/vessel")
+    limit: int = Field(20, ge=1, le=100, description="返回结果数量限制")
+    offset: int = Field(0, ge=0, description="结果偏移量")
+
+
+class PartySearchItem(BaseModel):
+    """Parties 搜索结果项"""
+    id: int
+    party_type: str
+    primary_name: str
+    data_source: str
+    list_type: str
+    external_ref: str
+    publication_date: Optional[datetime]
+    rank: Optional[float] = Field(None, description="相关性排名")
+    
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PartySearchData(BaseModel):
+    """Parties 搜索结果数据"""
+    total: int
+    query: str
+    items: List[PartySearchItem]
+    offset: int
+    limit: int
+
+
+class PartySearchResponse(BaseResponse):
+    """Parties 搜索响应"""
+    status: str = "success"
+    data: PartySearchData
+
+
+class PartyDetailResponse(BaseResponse):
+    """Party 详情响应"""
+    status: str = "success"
+    data: Dict[str, Any]
 

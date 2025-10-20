@@ -5,7 +5,7 @@ Configuration Management Module
 
 import yaml
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, List
 from pydantic_settings import BaseSettings
 from pydantic import Field
 from loguru import logger
@@ -34,16 +34,19 @@ class Settings(BaseSettings):
     db_pool_min: int = 2
     db_pool_max: int = 10
     
-    # CORS 配置
-    cors_origins: list[str] = ["http://localhost:8501", "http://localhost:3000"]
+    # CORS 配置（Python 3.9+ 兼容类型注解）
+    cors_origins: List[str] = ["http://localhost:8501", "http://localhost:3000"]
     cors_credentials: bool = True
-    cors_methods: list[str] = ["*"]
-    cors_headers: list[str] = ["*"]
+    cors_methods: List[str] = ["*"]
+    cors_headers: List[str] = ["*"]
     
     # 日志配置
     log_level: str = "INFO"
     log_file: str = "data/logs/backend.log"
     
+    # 安全配置
+    secret_key: str = Field(default="", env="SECRET_KEY")
+
     # OFAC 配置
     ofac_data_dir: str = "data/ofac"
     ofac_download_timeout: int = 300
@@ -57,6 +60,7 @@ class Settings(BaseSettings):
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"
+        extra = "allow"  # 允许额外的环境变量
 
 
 # 全局配置实例

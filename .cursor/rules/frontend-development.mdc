@@ -1,0 +1,328 @@
+---
+globs: streamlit_app/**/*.py
+description: Streamlit 前端开发规范
+---
+
+# Streamlit 前端开发规则
+
+## 页面结构约定
+
+### 多页面应用结构
+位置: `streamlit_app/pages/*.py`
+
+命名格式: `NN_emoji_页面名称.py`
+- `01_📊_数据概览.py` - 首页显示顺序为 01
+- `02_🧰_导入与审计.py` - 工具页面
+- `03_🔍_实体搜索.py` - 搜索功能
+- `04_📈_实体统计.py` - 统计仪表盘
+
+### 标准页面模板
+
+```python
+"""
+页面功能描述（中文）
+Page Description
+"""
+
+import streamlit as st
+import sys
+from pathlib import Path
+import pandas as pd
+
+# 添加项目根目录到路径
+sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+
+from streamlit_app.utils.api_client import api_client
+
+
+def main():
+    """主函数"""
+    st.set_page_config(
+        page_title="页面标题",
+        page_icon="📊",
+        layout="wide"  # 或 "centered"
+    )
+    
+    st.title("📊 页面标题")
+    st.markdown("页面描述文字")
+    
+    # 页面内容
+    try:
+        # 调用 API 获取数据
+        data = api_client.method_name()
+        
+        # 展示数据
+        st.dataframe(data)
+        
+    except Exception as e:
+        st.error(f"操作失败: {e}")
+        st.info("请确保后端服务正常运行")
+    
+    # 侧边栏
+    with st.sidebar:
+        st.markdown("### 💡 使用说明")
+        st.markdown("说明文字")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+## API 调用规范
+
+### 使用统一的 API Client
+**不要直接使用 `requests`**，始终通过 [api_client](mdc:streamlit_app/utils/api_client.py) 调用：
+
+```python
+# ✅ 正确：使用 api_client
+from streamlit_app.utils.api_client import api_client
+
+try:
+    result = api_client.search_parties(
+        query="keyword",
+        data_source="SDN_ENHANCED",
+        limit=20
+    )
+    if result.get('status') == 'success':
+        data = result.get('data', {})
+        st.dataframe(data)
+except Exception as e:
+    st.error(f"搜索失败: {e}")
+
+# ❌ 错误：直接使用 requests
+import requests
+response = requests.post('http://localhost:8000/api/...', json={...})
+```
+
+### 添加新的 API 方法
+在 [api_client.py](mdc:streamlit_app/utils/api_client.py) 中添加：
+
+```python
+class APIClient:
+    def new_method(self, param: str) -> Dict[str, Any]:
+        """
+        方法说明
+        
+        Args:
+            param: 参数说明
+        
+        Returns:
+            响应数据
+        """
+        return self._request(
+            'POST',  # 或 'GET'
+            '/endpoint/path',
+            json={'param': param}  # POST 请求
+            # params={'param': param}  # GET 请求
+        )
+```
+
+## UI 组件使用规范
+
+### 布局组件
+
+```python
+# 列布局
+col1, col2, col3 = st.columns(3)
+with col1:
+    st.metric("指标名称", "123,456")
+
+# 标签页
+tab1, tab2 = st.tabs(["标签1", "标签2"])
+with tab1:
+    st.write("标签1内容")
+
+# 折叠面板
+with st.expander("点击展开", expanded=False):
+    st.write("折叠内容")
+
+# 容器
+container = st.container()
+with container:
+    st.write("容器内容")
+```
+
+### 输入组件
+
+```python
+# 文本输入
+query = st.text_input(
+    "搜索关键词",
+    placeholder="输入搜索内容...",
+    help="支持部分匹配"
+)
+
+# 选择框
+option = st.selectbox(
+    "选择选项",
+    ["选项1", "选项2", "选项3"],
+    help="帮助文字"
+)
+
+# 数字输入
+num = st.number_input(
+    "数量",
+    min_value=1,
+    max_value=100,
+    value=20,
+    step=10
+)
+
+# 按钮
+if st.button("🔍 搜索", type="primary", use_container_width=True):
+    # 按钮点击逻辑
+    pass
+```
+
+### 数据展示
+
+```python
+# DataFrame 展示
+df = pd.DataFrame(data)
+st.dataframe(
+    df,
+    use_container_width=True,
+    hide_index=True,
+    column_config={
+        "列名": st.column_config.TextColumn("显示名", width="medium"),
+        "数值": st.column_config.NumberColumn("数值", format="%d"),
+    }
+)
+
+# 指标卡片
+st.metric(
+    "指标名称",
+    "123,456",
+    delta="+12%",
+    help="指标说明"
+)
+
+# 图表（使用 Plotly）
+import plotly.express as px
+
+fig = px.bar(df, x='category', y='value')
+st.plotly_chart(fig, use_container_width=True)
+```
+
+### 消息提示
+
+```python
+# 成功消息
+st.success("操作成功！")
+
+# 信息提示
+st.info("提示信息")
+
+# 警告
+st.warning("警告信息")
+
+# 错误
+st.error("错误信息")
+
+# 加载状态
+with st.spinner("加载中..."):
+    # 耗时操作
+    data = api_client.fetch_data()
+```
+
+## Session State 管理
+
+```python
+# 初始化 session state
+if 'search_results' not in st.session_state:
+    st.session_state['search_results'] = None
+
+# 读取
+results = st.session_state['search_results']
+
+# 写入
+st.session_state['search_results'] = new_data
+
+# 清除
+if st.button("清除"):
+    st.session_state['search_results'] = None
+    st.rerun()  # 重新加载页面
+```
+
+## 性能优化
+
+### 使用缓存
+
+```python
+@st.cache_data(ttl=3600)  # 缓存1小时
+def load_data():
+    """加载数据（会被缓存）"""
+    return api_client.fetch_large_data()
+
+# 使用缓存的数据
+data = load_data()
+```
+
+### 避免重复请求
+
+```python
+# ✅ 正确：只在按钮点击时请求
+if st.button("加载数据"):
+    with st.spinner("加载中..."):
+        data = api_client.fetch_data()
+        st.session_state['data'] = data
+
+# 显示已加载的数据
+if 'data' in st.session_state:
+    st.dataframe(st.session_state['data'])
+
+# ❌ 错误：每次页面刷新都请求
+data = api_client.fetch_data()  # 会在每次交互时执行！
+st.dataframe(data)
+```
+
+## 侧边栏规范
+
+```python
+with st.sidebar:
+    st.markdown("### 💡 使用说明")
+    st.markdown("""
+    - **功能1**: 说明文字
+    - **功能2**: 说明文字
+    """)
+    
+    st.markdown("### 📊 数据说明")
+    st.info("提示信息")
+    
+    # 可选：添加配置选项
+    st.markdown("### ⚙️ 设置")
+    show_details = st.checkbox("显示详情", value=True)
+```
+
+## 启动与访问
+
+### 开发模式启动
+```bash
+cd /path/to/orionx
+source venv/bin/activate
+streamlit run streamlit_app/app.py --server.port 8501
+```
+
+### 访问地址
+- 前端界面: http://localhost:8501
+- 确保后端服务已启动: http://localhost:8000
+
+## 常见问题
+
+### 导入路径问题
+如果遇到 `ModuleNotFoundError`，确保添加了项目根目录到路径：
+
+```python
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+```
+
+### API 连接失败
+确保 [config.yaml](mdc:config/config.yaml) 中的 `api_base_url` 正确：
+
+```yaml
+frontend:
+  streamlit:
+    api_base_url: "http://localhost:8000"
+```

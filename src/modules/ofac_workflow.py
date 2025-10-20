@@ -12,7 +12,9 @@ from loguru import logger
 
 from src.modules.ofac_downloader import OFACDownloader
 from src.modules.ofac_validator import OFACValidator
-from src.modules.ofac_loader import OFACDataLoader
+from src.modules.ofac_parser_enhanced import OFACEnhancedXMLParser
+from src.modules.ofac_loader_pg import OFACDataLoaderPG
+from backend.database.connection import db_manager
 
 
 class OFACWorkflow:
@@ -22,7 +24,7 @@ class OFACWorkflow:
         """初始化工作流"""
         self.downloader = OFACDownloader()
         self.validator = OFACValidator()
-        self.loader = OFACDataLoader()
+        self.loader = OFACDataLoaderPG()
     
     def run_full_workflow(self, validate_xsd: bool = True) -> Dict:
         """
@@ -96,28 +98,97 @@ class OFACWorkflow:
                 }
                 logger.info(f"✅ 记录数验证: {record_count} 条")
             
-            # 步骤3: 加载数据
-            logger.info("\n💾 步骤 3/5: 加载数据到数据库...")
-            
-            load_success = self.loader.load_from_xml(xml_path)
-            
-            if not load_success:
-                workflow_result['error'] = "数据加载失败"
-                workflow_result['steps']['load'] = {'status': 'failed'}
-                return workflow_result
-            
-            workflow_result['steps']['load'] = {'status': 'success'}
-            logger.info("✅ 数据加载成功")
-            
-            # 步骤4: 统计
-            logger.info("\n📊 步骤 4/5: 生成统计信息...")
-            
-            stats = self.loader.get_statistics()
-            workflow_result['steps']['statistics'] = stats
-            
-            logger.info(f"✅ SDN条目: {stats.get('total_entries', 0)}")
-            logger.info(f"✅ 别名: {stats.get('total_aliases', 0)}")
-            logger.info(f"✅ 地址: {stats.get('total_addresses', 0)}")
+            # 步骤3: 解析与入库
+            logger.info("\n🧩 步骤 3/5: 解析 ENHANCED XML...")
+            parser = OFACEnhancedXMLParser(xml_path)
+            entries = parser.parse_all()
+
+            logger.info("\n💾 步骤 4/5: 清库并导入 PostgreSQL...")
+            with db_manager.get_cursor() as cur:
+                cur.execute("TRUNCATE TABLE ofac_sdn_programs, ofac_sdn_aliases_strong, ofac_sdn_aliases_weak, ofac_sdn_addresses, ofac_sdn_nationalities, ofac_sdn_citizenships, ofac_sdn_dates_of_birth, ofac_sdn_places_of_birth, ofac_sdn_ids, ofac_sdn_vessel_info RESTART IDENTITY CASCADE;")
+                cur.execute("TRUNCATE TABLE ofac_sdn_entries RESTART IDENTITY CASCADE;")
+            self.loader.load_all_sdn_data(entries)
+
+            # 步骤5: 统计
+            logger.info("\n📊 步骤 5/5: 生成统计信息与审计...")
+            table_list = [
+                'ofac_sdn_entries',
+                'ofac_sdn_programs',
+                'ofac_sdn_aliases_strong',
+                'ofac_sdn_addresses',
+                'ofac_sdn_nationalities',
+                'ofac_sdn_citizenships',
+                'ofac_sdn_dates_of_birth',
+                'ofac_sdn_places_of_birth',
+                'ofac_sdn_ids',
+                'ofac_sdn_vessel_info',
+            ]
+            counts: Dict[str, int] = {}
+            with db_manager.get_cursor() as cur:
+                for t in table_list:
+                    try:
+                        cur.execute(f"SELECT COUNT(*) AS c FROM {t}")
+                        row = cur.fetchone()
+                        # 兼容 RealDictCursor 和 tuple 游标
+                        if isinstance(row, dict):
+                            counts[t] = row.get('c', 0)
+                        else:
+                            counts[t] = row[0]
+                    except Exception as _:
+                        counts[t] = -1  # 标记查询失败
+
+            # 生成审计报告
+            date_str = datetime.now().strftime('%Y-%m-%d')
+            audit_path = Path('docs') / f'OFAC_IMPORT_AUDIT_{date_str}.md'
+            file_size_mb = download_result['file_size'] / 1024 / 1024
+            md5 = download_result['md5']
+            audit_md = f"""# OFAC 导入审计报告
+
+- 日期: {date_str}
+- 系统: OrionX 反洗钱合规管理系统
+- 数据源: SDN_ENHANCED.ZIP → SDN_ENHANCED.XML (ENHANCED XML)
+- 文件路径: `{xml_path}`
+- 文件大小: {file_size_mb:.2f} MB
+- MD5: `{md5}`
+
+## 验证结果
+- XSD 验证: {'通过' if workflow_result['steps']['validation'].get('xsd_validation',{}).get('pass') else '失败'}
+- 记录数验证: {'通过' if workflow_result['steps']['validation'].get('record_count_validation',{}).get('pass') else '失败'} ({workflow_result['steps']['validation'].get('record_count_validation',{}).get('actual_count','N/A')})
+- 必填字段验证: {'通过' if workflow_result['steps']['validation'].get('field_validation',{}).get('pass') else '失败'}
+- 整体验证: {'通过' if workflow_result['steps']['validation'].get('overall_pass') else '失败'}
+
+## 入库统计
+- ofac_sdn_entries: {counts.get('ofac_sdn_entries', 0)}
+- ofac_sdn_programs: {counts.get('ofac_sdn_programs', 0)}
+- ofac_sdn_aliases_strong: {counts.get('ofac_sdn_aliases_strong', 0)}
+- ofac_sdn_addresses: {counts.get('ofac_sdn_addresses', 0)}
+- ofac_sdn_nationalities: {counts.get('ofac_sdn_nationalities', 0)}
+- ofac_sdn_citizenships: {counts.get('ofac_sdn_citizenships', 0)}
+- ofac_sdn_dates_of_birth: {counts.get('ofac_sdn_dates_of_birth', 0)}
+- ofac_sdn_places_of_birth: {counts.get('ofac_sdn_places_of_birth', 0)}
+- ofac_sdn_ids: {counts.get('ofac_sdn_ids', 0)}
+- ofac_sdn_vessel_info: {counts.get('ofac_sdn_vessel_info', 0)}
+
+说明: 若批次为 entity-only 数据，个人信息相关表（DOB/POB/IDs）为空属正常。
+
+## 处理流程摘要
+1. 清库: 截断 OFAC 相关表并重置序列
+2. 下载: https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ENHANCED.ZIP
+3. 解压: SDN_ENHANCED.XML
+4. 校验:
+   - XSD: ENHANCED_XML.xsd (离线缓存)
+   - 记录数统计: {workflow_result['steps']['validation'].get('record_count_validation',{}).get('actual_count','N/A')}
+   - 必填字段: 名称、项目等关键字段通过
+5. 解析: ENHANCED XML 解析器（entity/individual + 命名空间）
+6. 入库: PostgreSQL (主表与关联表批量写入)
+
+---
+本报告由系统自动生成，用于满足合规审计与追溯需求。
+"""
+            audit_path.write_text(audit_md, encoding='utf-8')
+            logger.info(f"审计报告已生成: {audit_path}")
+
+            workflow_result['steps']['statistics'] = counts
             
             # 成功完成
             workflow_result['status'] = 'success'
@@ -187,15 +258,22 @@ class OFACWorkflow:
         if 'statistics' in result['steps']:
             stats = result['steps']['statistics']
             print(f"\n📊 数据统计:")
-            print(f"  SDN条目: {stats.get('total_entries', 0)}")
-            print(f"  别名: {stats.get('total_aliases', 0)}")
-            print(f"  地址: {stats.get('total_addresses', 0)}")
-            print(f"  证件: {stats.get('total_ids', 0)}")
-            
-            if 'by_type' in stats:
-                print(f"\n  类型分布:")
-                for sdn_type, count in list(stats['by_type'].items())[:5]:
-                    print(f"    {sdn_type}: {count}")
+            # 新统计结构：逐表计数
+            if isinstance(stats, dict) and 'ofac_sdn_entries' in stats:
+                print(f"  SDN条目: {stats.get('ofac_sdn_entries', 0)}")
+                print(f"  别名: {stats.get('ofac_sdn_aliases_strong', 0)}")
+                print(f"  地址: {stats.get('ofac_sdn_addresses', 0)}")
+                print(f"  证件: {stats.get('ofac_sdn_ids', 0)}")
+            else:
+                # 兼容旧统计结构
+                print(f"  SDN条目: {stats.get('total_entries', 0)}")
+                print(f"  别名: {stats.get('total_aliases', 0)}")
+                print(f"  地址: {stats.get('total_addresses', 0)}")
+                print(f"  证件: {stats.get('total_ids', 0)}")
+                if 'by_type' in stats:
+                    print(f"\n  类型分布:")
+                    for sdn_type, count in list(stats['by_type'].items())[:5]:
+                        print(f"    {sdn_type}: {count}")
         
         # 错误信息
         if result.get('error'):

@@ -1,0 +1,436 @@
+---
+description: 项目最佳实践检查清单和质量保证规范
+alwaysApply: false
+---
+
+# OrionX 最佳实践检查清单
+
+基于项目全面审查结果，本规则确保所有开发遵循已识别的最佳实践，避免常见问题。
+
+## 📋 代码提交前检查清单
+
+### 1. 数据文件管理 ⚠️ 关键
+**问题背景**: 项目曾出现大量重复的OFAC下载文件（54MB+冗余）
+
+**规则**:
+- ❌ **禁止**: 提交任何 `.zip`、`.xml` 数据文件到版本控制
+- ❌ **禁止**: 在 `data/ofac/` 目录保留多份相同数据
+- ✅ **要求**: 下载新数据前，自动清理旧数据（保留最新1份）
+- ✅ **要求**: 确认 `.gitignore` 已排除所有数据文件
+
+**实现示例**:
+```python
+# ofac_downloader.py 中添加
+def download_with_cleanup(self, keep_latest: int = 1):
+    """下载前清理旧文件"""
+    self.clean_old_downloads(keep_latest)
+    result = self.download_and_extract()
+    return result
+```
+
+**验证**:
+```bash
+# 提交前检查
+git status | grep -E "\.(zip|xml|csv)$" && echo "❌ 发现数据文件!" || echo "✅ 无数据文件"
+```
+
+---
+
+### 2. 测试覆盖要求 ⚠️ 关键
+**问题背景**: 项目当前测试覆盖率为 0%
+
+**规则**:
+- ✅ **要求**: 所有新功能必须包含单元测试
+- ✅ **要求**: 关键业务逻辑测试覆盖率 > 80%
+- ✅ **要求**: API 端点必须有集成测试
+- ❌ **禁止**: 将测试文件放在项目根目录
+
+**目录结构**:
+```
+tests/
+├── unit/
+│   ├── backend/
+│   │   ├── services/
+│   │   └── routers/
+│   └── src/
+│       └── modules/
+├── integration/
+│   ├── test_api_endpoints.py
+│   └── test_ofac_workflow.py
+└── manual/
+    ├── test_download.py
+    └── test_import.py
+```
+
+**测试模板**:
+```python
+# tests/unit/src/modules/test_ofac_parser.py
+import pytest
+from src.modules.ofac_parser_enhanced import OFACEnhancedXMLParser
+
+class TestOFACEnhancedXMLParser:
+    """OFAC 解析器测试"""
+    
+    def test_parse_returns_list(self):
+        """测试解析返回列表"""
+        # AAA 模式
+        # Arrange - 准备
+        parser = OFACEnhancedXMLParser(test_xml_path)
+        
+        # Act - 执行
+        result = parser.parse_all()
+        
+        # Assert - 断言
+        assert isinstance(result, list)
+        assert len(result) > 0
+```
+
+---
+
+### 3. 文件组织规范
+**问题背景**: 发现测试文件、空目录等组织问题
+
+**规则**:
+- ❌ **禁止**: 在根目录创建 `test_*.py` 文件
+- ❌ **禁止**: 保留空目录（除非添加 `.gitkeep`）
+- ✅ **要求**: 所有脚本文件必须有执行权限
+- ✅ **要求**: 临时文件使用 `tmp/` 或 `temp/` 目录
+
+**空目录处理**:
+```bash
+# 方案1: 删除不需要的空目录
+rm -rf streamlit_app/components
+
+# 方案2: 保留预留目录，添加 .gitkeep
+touch src/utils/.gitkeep
+```
+
+**脚本权限**:
+```bash
+# 所有 .sh 文件必须可执行
+chmod +x scripts/*.sh
+chmod +x *.sh
+```
+
+---
+
+### 4. 数据库操作规范 ⚠️ 严格遵守
+**问题背景**: 必须确保连接正确释放，避免连接池耗尽
+
+**规则**:
+- ✅ **强制**: 使用 `with db_manager.get_cursor()` 管理连接
+- ❌ **禁止**: 手动获取连接而不使用 `with` 语句
+- ❌ **禁止**: 在循环中长时间持有单个连接
+- ✅ **要求**: 每次数据库操作后自动释放连接
+
+**正确示例**:
+```python
+# ✅ 正确：自动释放连接
+with db_manager.get_cursor() as cur:
+    cur.execute("SELECT * FROM table WHERE id = %s", (id,))
+    result = cur.fetchone()
+# 连接已自动释放
+
+# ✅ 正确：多次操作分别获取连接
+with db_manager.get_cursor() as cur:
+    cur.execute("SELECT COUNT(*) FROM table1")
+    count1 = cur.fetchone()
+
+with db_manager.get_cursor() as cur:
+    cur.execute("SELECT COUNT(*) FROM table2")
+    count2 = cur.fetchone()
+```
+
+**错误示例**:
+```python
+# ❌ 错误：未使用 with 语句
+cur = db_manager.get_cursor()
+cur.execute("SELECT * FROM table")
+result = cur.fetchall()
+# 连接未释放！
+
+# ❌ 错误：循环中持有连接过久
+with db_manager.get_cursor() as cur:
+    for item in large_list:  # 可能很多次
+        cur.execute("INSERT INTO table ...")
+        # 长时间持有连接
+```
+
+---
+
+### 5. 安全性检查
+**规则**:
+- ❌ **禁止**: 在代码中硬编码密码、API密钥
+- ❌ **禁止**: 提交 `.env` 文件（只提交 `env.example`）
+- ✅ **要求**: 所有敏感配置使用环境变量
+- ✅ **要求**: 使用参数化查询防止SQL注入
+
+**环境变量检查**:
+```bash
+# 提交前检查
+grep -r "password.*=" --include="*.py" --exclude-dir=venv . | grep -v "DB_PASSWORD" && echo "❌ 发现硬编码密码!"
+```
+
+**正确配置**:
+```python
+# ✅ 正确：从环境变量读取
+import os
+DB_PASSWORD = os.getenv("DB_PASSWORD")
+
+# ❌ 错误：硬编码
+DB_PASSWORD = "my_secret_password"
+```
+
+---
+
+### 6. 代码质量标准
+
+#### 类型提示
+- ✅ **要求**: 所有函数必须有类型提示
+- ✅ **要求**: 使用 Python 3.9+ 兼容语法
+
+```python
+# ✅ 正确：Python 3.9+ 兼容
+from typing import Optional, List, Dict
+
+def function(param: Optional[str] = None) -> List[Dict]:
+    pass
+
+# ❌ 错误：需要 Python 3.10+
+def function(param: str | None = None) -> list[dict]:
+    pass
+```
+
+#### 函数长度
+- ⚠️ **建议**: 函数不超过 50 行
+- ❌ **避免**: 函数超过 100 行（需要拆分）
+
+#### 嵌套深度
+- ⚠️ **建议**: 嵌套深度不超过 3 层
+- ❌ **避免**: 嵌套深度超过 4 层
+
+#### 日志使用
+- ✅ **要求**: 使用 `loguru.logger` 而非 `print`
+- ✅ **要求**: 关键操作必须记录日志
+
+```python
+# ✅ 正确
+from loguru import logger
+logger.info("操作成功: {}", param)
+
+# ❌ 错误
+print("操作成功:", param)
+```
+
+---
+
+### 7. API 开发规范
+
+#### 端点文档
+- ✅ **要求**: 所有端点必须有完整的文档字符串
+- ✅ **要求**: 包含参数说明和返回值说明
+
+```python
+@router.post("/endpoint", response_model=ResponseModel)
+async def endpoint(request: RequestModel):
+    """
+    端点功能说明
+    
+    - **param1**: 参数1说明
+    - **param2**: 参数2说明
+    
+    Returns:
+        ResponseModel: 返回数据说明
+    """
+    pass
+```
+
+#### 错误处理
+- ✅ **要求**: 所有端点必须有异常处理
+- ✅ **要求**: 返回统一的错误格式
+
+```python
+try:
+    result = await service.method()
+    return ResponseModel(status="success", data=result)
+except ValueError as e:
+    logger.warning(f"业务错误: {e}")
+    raise HTTPException(status_code=400, detail=str(e))
+except Exception as e:
+    logger.error(f"系统错误: {e}")
+    raise HTTPException(status_code=500, detail="内部服务器错误")
+```
+
+---
+
+### 8. 前端开发规范 (Streamlit)
+
+#### API 调用
+- ✅ **要求**: 通过 `api_client` 调用后端
+- ❌ **禁止**: 直接使用 `requests` 库
+
+```python
+# ✅ 正确
+from streamlit_app.utils.api_client import api_client
+
+try:
+    result = api_client.search_parties(query="keyword")
+    st.dataframe(result['data'])
+except Exception as e:
+    st.error(f"操作失败: {e}")
+
+# ❌ 错误
+import requests
+response = requests.post('http://localhost:8000/api/...')
+```
+
+#### 页面命名
+- ✅ **要求**: 使用 `NN_emoji_页面名称.py` 格式
+- ❌ **禁止**: 混用不同的命名风格
+
+```
+✅ 正确:
+01_📊_数据概览.py
+02_🧰_导入与审计.py
+03_🔍_实体搜索.py
+
+❌ 错误:
+ofac_download_api.py
+screening_api.py
+```
+
+---
+
+### 9. 依赖管理规范
+
+#### 添加新依赖
+- ✅ **要求**: 在 `requirements.txt` 中注释说明用途
+- ✅ **要求**: 固定版本号（不使用 `>=` 或 `latest`）
+- ⚠️ **建议**: 定期检查依赖更新和安全漏洞
+
+```txt
+# ✅ 正确
+# 数据验证
+pydantic==2.4.0
+
+# ❌ 错误
+pydantic>=2.0.0
+```
+
+#### 检查未使用的依赖
+```bash
+# 定期执行
+pip-autoremove <package> --list
+```
+
+---
+
+### 10. 性能优化检查
+
+#### 数据库查询
+- ✅ **要求**: 使用批量插入（`execute_batch`）
+- ✅ **要求**: 使用索引加速查询
+- ⚠️ **建议**: 使用 `EXPLAIN ANALYZE` 分析慢查询
+
+#### 前端性能
+- ✅ **要求**: 使用 `@st.cache_data` 缓存数据
+- ❌ **避免**: 在每次页面刷新时重复API调用
+
+```python
+# ✅ 正确：使用缓存
+@st.cache_data(ttl=3600)
+def load_data():
+    return api_client.fetch_data()
+
+# ❌ 错误：每次都请求
+data = api_client.fetch_data()
+```
+
+---
+
+## 🔍 代码审查检查点
+
+### Pull Request 前自检
+
+#### 必须检查项 (Must)
+- [ ] 无硬编码的密码或密钥
+- [ ] 无数据文件被提交（.zip, .xml）
+- [ ] 所有数据库操作使用 `with` 语句
+- [ ] 新功能包含测试用例
+- [ ] 所有函数有类型提示
+- [ ] 使用 Loguru 而非 print
+
+#### 建议检查项 (Should)
+- [ ] 函数长度 < 50 行
+- [ ] 嵌套深度 < 3 层
+- [ ] API 端点有完整文档
+- [ ] 前端使用 api_client
+- [ ] 添加了必要的日志
+
+#### 可选检查项 (Could)
+- [ ] 代码有适当的注释
+- [ ] 性能已优化
+- [ ] 错误提示友好
+
+---
+
+## 🚨 常见错误及解决方案
+
+### 错误 1: 连接池耗尽
+**症状**: `psycopg2.pool.PoolError: connection pool exhausted`
+
+**原因**: 连接未正确释放
+
+**解决**:
+```python
+# 确保使用 with 语句
+with db_manager.get_cursor() as cur:
+    cur.execute("SELECT ...")
+```
+
+### 错误 2: 数据文件被提交
+**症状**: Git 提交包含大文件警告
+
+**原因**: .gitignore 配置不当
+
+**解决**:
+```bash
+# 检查 .gitignore
+cat .gitignore | grep -E "(zip|xml|csv)"
+
+# 如果已提交，从历史中移除
+git rm --cached data/ofac/*.zip
+git commit -m "Remove data files from git"
+```
+
+### 错误 3: 测试失败
+**症状**: CI/CD 流程失败
+
+**原因**: 缺少测试或测试配置不当
+
+**解决**:
+```bash
+# 本地运行测试
+pytest tests/ -v --cov=backend --cov=src
+
+# 确保所有测试通过再提交
+```
+
+---
+
+## 📚 参考文档
+
+- [项目全面审查报告](../../PROJECT_COMPREHENSIVE_AUDIT_REPORT.md)
+- [后端开发规范](./backend-development.mdc)
+- [前端开发规范](./frontend-development.mdc)
+- [数据库操作规范](./database-operations.mdc)
+- [OFAC 数据处理规范](./ofac-data-processing.mdc)
+
+---
+
+## 🔄 规则更新
+
+当发现新的最佳实践或常见问题时，请及时更新本规则文件。
+
+**最后更新**: 2025-10-16  
+**维护**: OrionX 开发团队

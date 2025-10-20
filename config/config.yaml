@@ -48,26 +48,170 @@ database:
 
 # ==================== OFAC 数据配置 ====================
 ofac:
-  # 数据源
+  # 数据源（2025年最新URL - sanctionslistservice.ofac.treas.gov）
   data_sources:
     sdn_enhanced:
-      name: "SDN Enhanced XML"
-      url: "https://www.treasury.gov/ofac/downloads/sdn_enhanced.zip"
-      format: "xml"
+      name: "SDN Enhanced ZIP"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ENHANCED.ZIP"
+      format: "zip"
       xsd_schema: "schemas/ENHANCED_XML.xsd"
       recommended: true
+      size: "6.06 MB"
+      description: "符合增强数据标准的SDN列表压缩XML版本"
+      
+    sdn_enhanced_xml:
+      name: "SDN Enhanced XML"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ENHANCED.XML"
+      format: "xml"
+      xsd_schema: "schemas/ENHANCED_XML.xsd"
+      recommended: false
+      size: "98.94 MB"
+      description: "SDN Enhanced未压缩版本"
       
     sdn_advanced:
-      name: "SDN Advanced XML"
-      url: "https://www.treasury.gov/ofac/downloads/sdn_advanced.zip"
-      format: "xml"
+      name: "SDN Advanced ZIP"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.ZIP"
+      format: "zip"
+      xsd_schema: "schemas/ADVANCED_XML.xsd"
       recommended: false
+      size: "5.13 MB"
+      description: "符合OFAC高级数据标准的SDN列表"
+      
+    sdn_xml:
+      name: "SDN XML"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML"
+      format: "xml"
+      xsd_schema: "schemas/XML.xsd"
+      recommended: false
+      size: "26.17 MB"
+      description: "SDN列表基础XML版本"
+      
+    sdn_xml_zip:
+      name: "SDN XML ZIP"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_XML.ZIP"
+      format: "zip"
+      xsd_schema: "schemas/XML.xsd"
+      recommended: false
+      size: "2.29 MB"
+      description: "SDN.XML文件的压缩版本"
+      
+    # CSV 格式数据源
+    sdn_csv:
+      name: "SDN CSV"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.CSV"
+      format: "csv"
+      recommended: false
+      size: "5.06 MB"
+      description: "逗号分隔的主要SDN名称"
+      
+    add_csv:
+      name: "Address CSV"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/ADD.CSV"
+      format: "csv"
+      recommended: false
+      size: "1.54 MB"
+      description: "逗号分隔的SDN地址"
+      
+    alt_csv:
+      name: "Alias CSV"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/ALT.CSV"
+      format: "csv"
+      recommended: false
+      size: "1.00 MB"
+      description: "逗号分隔的别名"
+      
+    # XSD Schema 文档
+    enhanced_xsd:
+      name: "Enhanced XML Schema"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/ENHANCED_XML.xsd"
+      format: "xsd"
+      recommended: false
+      description: "SDN Enhanced XML架构文件"
+      
+    advanced_xsd:
+      name: "Advanced XML Schema"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/ADVANCED_XML.xsd"
+      format: "xsd"
+      recommended: false
+      description: "SDN Advanced XML架构文件"
+      
+    xml_xsd:
+      name: "XML Schema"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/XML.xsd"
+      format: "xsd"
+      recommended: false
+      description: "SDN基础XML架构文件"
+      
+    # ========== 综合制裁名单 (Consolidated Sanctions List) ==========
+    cons_enhanced:
+      name: "Consolidated Enhanced ZIP"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/CONS_ENHANCED.ZIP"
+      format: "zip"
+      xsd_schema: "schemas/ENHANCED_XML.xsd"
+      recommended: false
+      size: "195.17 KB"
+      description: "综合制裁名单 - Enhanced增强版压缩文件"
+      
+    cons_enhanced_xml:
+      name: "Consolidated Enhanced XML"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/CONS_ENHANCED.XML"
+      format: "xml"
+      xsd_schema: "schemas/ENHANCED_XML.xsd"
+      recommended: false
+      size: "3.34 MB"
+      description: "综合制裁名单 - Enhanced增强版XML"
+      
+    cons_advanced:
+      name: "Consolidated Advanced ZIP"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/CONS_ADVANCED.ZIP"
+      format: "zip"
+      xsd_schema: "schemas/ADVANCED_XML.xsd"
+      recommended: false
+      size: "171.78 KB"
+      description: "综合制裁名单 - Advanced高级版压缩文件"
       
     consolidated:
-      name: "Consolidated Sanctions List"
-      url: "https://www.treasury.gov/ofac/downloads/consolidated/consolidated.xml"
+      name: "Consolidated XML"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/CONSOLIDATED.XML"
       format: "xml"
-      recommended: true
+      xsd_schema: "schemas/XML.xsd"
+      recommended: false
+      size: "948.63 KB"
+      description: "综合制裁名单 - 基础版XML"
+      
+    consolidated_zip:
+      name: "Consolidated ZIP"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/CONSOLIDATED.ZIP"
+      format: "zip"
+      xsd_schema: "schemas/XML.xsd"
+      recommended: false
+      size: "76.27 KB"
+      description: "综合制裁名单 - 基础版压缩文件"
+      
+    # Consolidated CSV 格式
+    cons_prim_csv:
+      name: "Consolidated Primary CSV"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/CONS_PRIM.CSV"
+      format: "csv"
+      recommended: false
+      size: "231.45 KB"
+      description: "综合制裁名单主要条目CSV"
+      
+    cons_add_csv:
+      name: "Consolidated Address CSV"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/CONS_ADD.CSV"
+      format: "csv"
+      recommended: false
+      size: "43.50 KB"
+      description: "综合制裁名单地址CSV"
+      
+    cons_alt_csv:
+      name: "Consolidated Alias CSV"
+      url: "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/CONS_ALT.CSV"
+      format: "csv"
+      recommended: false
+      size: "65.80 KB"
+      description: "综合制裁名单别名CSV"
   
   # 下载配置
   download:
@@ -76,12 +220,19 @@ ofac:
     retry_delay: 5  # 秒
     verify_ssl: true
     chunk_size: 8192
+    # 自动清理策略
+    auto_cleanup: true
+    keep_latest: 1
     
   # 验证配置
   validation:
     enable_xsd: true
     enable_md5: true
     enable_integrity: true
+
+  # 架构路径（供服务与验证器读取）
+  schemas:
+    enhanced: "schemas/ENHANCED_XML.xsd"
     
   # 存储路径
   storage:
@@ -200,7 +351,7 @@ frontend:
     host: "localhost"
     port: 8501
     theme: "light"  # light, dark
-    api_base_url: "http://localhost:8000/api/v1"
+    api_base_url: "http://127.0.0.1:8000/api/v1"
     
   # 分页配置
   pagination:

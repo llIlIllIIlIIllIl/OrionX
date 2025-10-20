@@ -33,12 +33,15 @@ class DatabaseManager:
     def _init_connection_pool(self):
         """初始化连接池"""
         try:
+            # 优先使用环境变量（通过 pydantic settings）
+            from backend.core.config import settings
+            
             db_config = {
-                'host': get_value('database.postgresql.host', 'localhost'),
-                'port': get_value('database.postgresql.port', 5432),
-                'database': get_value('database.postgresql.database', 'orionx'),
-                'user': get_value('database.postgresql.user', 'postgres'),
-                'password': get_value('database.postgresql.password', ''),
+                'host': settings.db_host,
+                'port': settings.db_port,
+                'database': settings.db_name,
+                'user': settings.db_user,
+                'password': settings.db_password,
             }
             
             min_conn = get_value('database.postgresql.pool_min', 2)

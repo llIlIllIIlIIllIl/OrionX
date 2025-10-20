@@ -12,13 +12,17 @@ import sys
 # 添加项目根目录到路径
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
+import time
 from streamlit_app.utils.api_client import api_client
+from streamlit_app.utils import render_health_banner, render_env_banner
 
 
 def render_screening_page():
     """渲染制裁筛查页面"""
     
     st.title("🔍 制裁筛查引擎")
+    render_health_banner()
+    render_env_banner()
     
     # 创建Tab
     tab1, tab2, tab3 = st.tabs([
@@ -42,6 +46,11 @@ def render_screening_page():
 
 def render_screening_tab():
     """Tab 1: 实时筛查"""
+
+    def show_error(msg: str, detail: str = "") -> None:
+        st.error(msg)
+        if detail:
+            st.caption(detail)
     
     st.subheader("🔍 客户筛查")
     st.info("输入客户信息进行实时制裁名单筛查")
@@ -146,19 +155,24 @@ def render_screening_tab():
                 
                 # 调用 API
                 with st.spinner("正在筛查中..."):
-                    try:
-                        response = api_client.perform_screening(
-                            customer=customer_data,
-                            screening_config=screening_config
-                        )
-                        
-                        if response['status'] == 'success':
-                            display_screening_result(response['data'])
-                        else:
-                            st.error(f"❌ 筛查失败: {response.get('message', '未知错误')}")
-                    
-                    except Exception as e:
-                        st.error(f"❌ 筛查失败: {str(e)}")
+                    last_err = None
+                    response = None
+                    for _ in range(3):
+                        try:
+                            response = api_client.perform_screening(
+                                customer=customer_data,
+                                screening_config=screening_config
+                            )
+                            break
+                        except Exception as e:
+                            last_err = e
+                            time.sleep(0.6)
+                    if response and response.get('status') == 'success':
+                        display_screening_result(response['data'])
+                    elif response:
+                        show_error("❌ 筛查失败", response.get('message', '未知错误'))
+                    else:
+                        show_error("后端暂不可用，请稍后重试。", str(last_err))
 
 
 def display_screening_result(data: dict):
@@ -168,7 +182,7 @@ def display_screening_result(data: dict):
     st.markdown("## 📋 筛查结果")
     
     # 结果摘要
-    col1, col2, col3, col4 = st.columns(4)
+    col1, col2, col3, col4, col5 = st.columns(5)
     
     with col1:
         st.metric("筛查ID", data['screening_id'])
@@ -190,6 +204,12 @@ def display_screening_result(data: dict):
     
     with col4:
         st.metric("匹配数量", len(data['matches']))
+
+    with col5:
+        # 优先从返回数据读取客户类型；若无则显示“未知”
+        customer_type = data.get('customer', {}).get('type') or data.get('customer_type') or '未知'
+        mapping = {"individual": "个人", "entity": "实体/公司", "vessel": "船舶"}
+        st.metric("客户类型", mapping.get(customer_type, customer_type))
     
     # 匹配详情
     if data['matches']:
@@ -241,11 +261,16 @@ def display_screening_result(data: dict):
 
 def render_history_tab():
     """Tab 2: 筛查历史"""
+
+    def show_error(msg: str, detail: str = "") -> None:
+        st.error(msg)
+        if detail:
+            st.caption(detail)
     
     st.subheader("📊 筛查历史")
     
     # 过滤选项
-    col1, col2, col3 = st.columns([2, 2, 1])
+    col1, col2, col3, col4 = st.columns([2, 2, 2, 1])
     
     with col1:
         risk_filter = st.selectbox(
@@ -261,6 +286,13 @@ def render_history_tab():
         )
     
     with col3:
+        customer_type_filter = st.selectbox(
+            "客户类型过滤",
+            ["全部", "individual", "entity", "vessel"],
+            index=0
+        )
+
+    with col4:
         st.write("")  # 占位
         if st.button("🔄 刷新", use_container_width=True):
             st.rerun()
@@ -279,14 +311,46 @@ def render_history_tab():
         if risk_filter != "全部":
             params['risk_level'] = risk_filter
         
-        response = api_client.get_screening_history(**params)
-        
-        if response['status'] == 'success':
+        # 轻量重试 + 短期缓存
+        last_err = None
+        response = None
+        cache_key = f"screening_history_{params['page']}_{params['limit']}_{params.get('risk_level','ALL')}"
+        if 'screening_cache' not in st.session_state:
+            st.session_state['screening_cache'] = {}
+        cache_bucket = st.session_state['screening_cache']
+        if cache_key in cache_bucket:
+            response = cache_bucket[cache_key]
+        else:
+            for _ in range(3):
+                try:
+                    response = api_client.get_screening_history(**params)
+                    # 写入短期缓存
+                    cache_bucket[cache_key] = response
+                    break
+                except Exception as e:
+                    last_err = e
+                    time.sleep(0.6)
+
+        if response and response['status'] == 'success':
             data = response['data']
             
             if data.get('results'):
                 # 显示数据表
                 df = pd.DataFrame(data['results'])
+                # 前端侧客户类型过滤（字段名兼容几种可能）
+                if customer_type_filter != "全部":
+                    possible_cols = [
+                        'customer_type', 'type', 'customer.type'
+                    ]
+                    col_found = None
+                    for c in possible_cols:
+                        if c in df.columns:
+                            col_found = c
+                            break
+                    if col_found:
+                        df = df[df[col_found] == customer_type_filter]
+                    else:
+                        st.info("找不到客户类型字段，已跳过类型过滤")
                 st.dataframe(df, use_container_width=True, height=400)
                 
                 # 分页控制
@@ -308,9 +372,10 @@ def render_history_tab():
                         st.rerun()
             else:
                 st.info("暂无筛查历史记录")
-    
+        else:
+            show_error("筛查历史暂不可用，请稍后刷新。", str(last_err))
     except Exception as e:
-        st.error(f"❌ 加载筛查历史失败: {str(e)}")
+        show_error("❌ 加载筛查历史失败", str(e))
 
 
 def render_config_tab():

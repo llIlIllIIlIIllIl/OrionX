@@ -106,7 +106,7 @@ class ScreeningService:
                 FROM ofac_sdn_entries e
                 LEFT JOIN ofac_sdn_programs p ON e.uid = p.sdn_uid
                 WHERE UPPER(CONCAT(e.first_name, ' ', e.last_name)) = %s
-                   OR e.name_search_vector = %s
+                   OR e.name_tsv @@ plainto_tsquery('simple', %s)
                 GROUP BY e.uid, e.first_name, e.last_name, e.sdn_type
                 LIMIT 10
             """, (normalized_name, normalized_name))
@@ -243,27 +243,25 @@ class ScreeningService:
         offset = (page - 1) * limit
         
         with self.db.get_cursor() as cur:
-            # 构建查询
+            # 构建查询（参数化执行，避免动态拼接变量注入）
             where_clause = ""
             params = []
-            
             if risk_level:
                 where_clause = "WHERE risk_level = %s"
                 params.append(risk_level)
-            
+
             # 获取总数
-            cur.execute(f"SELECT COUNT(*) as count FROM screening_results {where_clause}", params)
+            count_sql = "SELECT COUNT(*) as count FROM screening_results " + where_clause
+            cur.execute(count_sql, params)
             total = cur.fetchone()['count']
             
             # 获取分页数据
             params.extend([limit, offset])
-            cur.execute(f"""
-                SELECT *
-                FROM screening_results
-                {where_clause}
-                ORDER BY screening_date DESC
-                LIMIT %s OFFSET %s
-            """, params)
+            list_sql = (
+                "SELECT * FROM screening_results " + where_clause +
+                " ORDER BY screening_date DESC LIMIT %s OFFSET %s"
+            )
+            cur.execute(list_sql, params)
             
             results = cur.fetchall()
         

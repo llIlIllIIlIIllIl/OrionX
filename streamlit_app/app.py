@@ -7,6 +7,8 @@ import streamlit as st
 from pathlib import Path
 import sys
 import yaml
+import time
+import requests
 
 # 添加项目根目录到Python路径
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -41,6 +43,62 @@ st.set_page_config(
     layout='wide',
     initial_sidebar_state="expanded"
 )
+
+
+# ==================== 后端就绪探针 ====================
+try:
+    from streamlit_app.utils.api_client import api_client
+except Exception:
+    api_client = None
+
+def wait_backend_ready(max_attempts: int = 5, interval_seconds: float = 1.0) -> bool:
+    """等待后端健康检查通过
+    
+    Args:
+        max_attempts: 最大重试次数
+        interval_seconds: 重试间隔秒数
+    
+    Returns:
+        bool: 是否就绪
+    """
+    if api_client is None:
+        return False
+    base_url = getattr(api_client, 'base_url', 'http://localhost:8000/api/v1').rstrip('/')
+    health_url = f"{base_url}/health"
+    # 回退地址（避免 localhost 解析异常）
+    fallback_url = health_url.replace('://localhost:', '://127.0.0.1:')
+    for _ in range(max_attempts):
+        try:
+            r = requests.get(health_url, timeout=2, proxies={"http": None, "https": None})
+            if r.ok:
+                j = r.json()
+                if isinstance(j, dict) and j.get('status') in ('success', 'healthy'):
+                    return True
+        except Exception:
+            # 尝试回退到 127.0.0.1
+            try:
+                r2 = requests.get(fallback_url, timeout=2, proxies={"http": None, "https": None})
+                if r2.ok:
+                    j2 = r2.json()
+                    if isinstance(j2, dict) and j2.get('status') in ('success', 'healthy'):
+                        return True
+            except Exception:
+                pass
+        time.sleep(interval_seconds)
+    return False
+
+with st.spinner('🔄 正在检查后端服务健康状态...'):
+    backend_ready = wait_backend_ready()
+if not backend_ready:
+    try:
+        base_url = getattr(api_client, 'base_url', 'http://localhost:8000/api/v1').rstrip('/')
+    except Exception:
+        base_url = 'http://localhost:8000/api/v1'
+    st.warning(f"后端服务暂未就绪，将继续加载页面。请确认 {base_url}/health 或 http://127.0.0.1:8000/api/v1/health 可访问后刷新。")
+
+from streamlit_app.utils import render_health_banner, render_env_banner
+render_health_banner()
+render_env_banner()
 
 
 # ==================== 自定义CSS ====================

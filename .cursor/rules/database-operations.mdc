@@ -1,0 +1,287 @@
+---
+globs: database/**/*.sql,database/**/*.py,backend/database/**/*.py
+description: 数据库操作与架构规范
+---
+
+# 数据库操作规范
+
+## 数据库架构
+
+### 核心架构文件
+- [schema_new.sql](mdc:database/schema_new.sql) - **最新**数据库架构定义
+- [init_db.py](mdc:database/init_db.py) - 数据库初始化脚本
+
+### 核心表结构
+
+#### 1. ofac_parties (实体聚合表)
+**用途**: 跨数据源统一的实体视图，支持全文搜索
+
+```sql
+-- 关键字段
+id BIGSERIAL PRIMARY KEY
+party_type VARCHAR(50)  -- individual/entity/vessel/unknown
+primary_name VARCHAR(500) -- 主要名称
+data_source VARCHAR(50)  -- SDN_ENHANCED/SDN_ADVANCED/CONSOLIDATED
+list_type VARCHAR(50)    -- SDN/CONSOLIDATED
+external_ref VARCHAR(100) -- 源系统唯一引用ID
+publication_id BIGINT    -- 关联发布批次
+publication_date TIMESTAMPTZ
+
+-- 全文索引
+CREATE INDEX idx_parties_primary_name_tsv_gin 
+ON ofac_parties 
+USING GIN (to_tsvector('simple', COALESCE(primary_name,'')));
+```
+
+#### 2. ofac_publications (发布批次追溯)
+```sql
+id BIGSERIAL PRIMARY KEY
+source_name VARCHAR(100) -- SDN_ENHANCED/SDN_ADVANCED/CONSOLIDATED
+publication_date TIMESTAMPTZ
+record_count INTEGER
+uri TEXT
+publisher VARCHAR(100)
+```
+
+#### 3. ofac_sdn_entries (SDN 主表)
+保留用于向后兼容和详细 SDN 信息
+
+#### 4. 关联表
+- `ofac_party_locations` - 实体地点映射
+- `ofac_party_documents` - 实体证件映射
+- `ofac_party_relationships` - 实体关系网络
+- `ofac_locations` - 地点详情表
+
+## 连接管理规范
+
+### 使用连接池管理器
+**文件**: [backend/database/connection.py](mdc:backend/database/connection.py)
+
+```python
+from backend.database.connection import db_manager
+
+# ✅ 正确：使用 with 语句自动管理连接
+with db_manager.get_cursor() as cur:
+    cur.execute("SELECT * FROM ofac_parties WHERE id = %s", (party_id,))
+    result = cur.fetchone()
+# 连接自动归还连接池
+
+# ❌ 错误：手动管理连接
+cur = db_manager.get_cursor()
+cur.execute("SELECT * FROM ofac_parties")
+result = cur.fetchall()
+# 连接可能未释放！
+```
+
+### 连接配置
+从环境变量或配置文件读取：
+
+```python
+# config.yaml
+database:
+  host: localhost
+  port: 5432
+  database: orionx
+  user: llIlIlIll
+  password: ${DB_PASSWORD}  # 从环境变量读取
+  min_pool_size: 2
+  max_pool_size: 10
+```
+
+## SQL 查询规范
+
+### 参数化查询（防止 SQL 注入）
+```python
+# ✅ 正确：使用参数化查询
+cur.execute(
+    "SELECT * FROM ofac_parties WHERE primary_name = %s",
+    (name,)
+)
+
+# ❌ 错误：字符串拼接（SQL 注入风险！）
+cur.execute(f"SELECT * FROM ofac_parties WHERE primary_name = '{name}'")
+```
+
+### 批量插入
+```python
+# ✅ 高效的批量插入
+from psycopg2.extras import execute_batch
+
+data = [(name1, type1), (name2, type2), ...]
+
+with db_manager.get_cursor() as cur:
+    execute_batch(
+        cur,
+        """
+        INSERT INTO ofac_parties (primary_name, party_type)
+        VALUES (%s, %s)
+        """,
+        data,
+        page_size=1000
+    )
+
+# ❌ 低效：逐条插入
+for item in data:
+    cur.execute("INSERT INTO ... VALUES (%s, %s)", item)
+```
+
+### 事务处理
+```python
+with db_manager.get_cursor() as cur:
+    try:
+        cur.execute("INSERT INTO table1 ...")
+        cur.execute("UPDATE table2 ...")
+        # 自动提交
+    except Exception as e:
+        # 自动回滚
+        logger.error(f"事务失败: {e}")
+        raise
+```
+
+## 全文搜索规范
+
+### 使用 ofac_parties 全文索引
+```sql
+-- 基础搜索
+SELECT 
+    id, primary_name, party_type, data_source,
+    ts_rank(
+        to_tsvector('simple', COALESCE(primary_name,'')), 
+        plainto_tsquery('simple', '搜索词')
+    ) as rank
+FROM ofac_parties
+WHERE to_tsvector('simple', COALESCE(primary_name,'')) 
+    @@ plainto_tsquery('simple', '搜索词')
+ORDER BY rank DESC, publication_date DESC
+LIMIT 20;
+
+-- 带过滤条件
+WHERE to_tsvector('simple', COALESCE(primary_name,'')) 
+        @@ plainto_tsquery('simple', '搜索词')
+    AND data_source = 'SDN_ENHANCED'
+    AND party_type = 'entity'
+```
+
+### 高级搜索语法
+```sql
+-- AND 搜索（同时包含多个词）
+plainto_tsquery('simple', 'Bank International')
+
+-- OR 搜索
+to_tsquery('simple', 'Bank | Company')
+
+-- 排除词
+to_tsquery('simple', 'Bank & !Central')
+
+-- 前缀搜索
+to_tsquery('simple', 'Bank:*')
+```
+
+## 索引管理
+
+### 创建索引
+```sql
+-- 普通索引
+CREATE INDEX idx_parties_type ON ofac_parties(party_type);
+
+-- 复合索引
+CREATE INDEX idx_parties_source_type 
+ON ofac_parties(data_source, party_type);
+
+-- GIN 全文索引
+CREATE INDEX idx_parties_name_tsv 
+ON ofac_parties 
+USING GIN (to_tsvector('simple', COALESCE(primary_name,'')));
+
+-- 唯一索引
+CREATE UNIQUE INDEX uq_parties_source_ref 
+ON ofac_parties(data_source, external_ref);
+```
+
+### 索引维护
+```sql
+-- 查看索引使用情况
+SELECT 
+    schemaname, tablename, indexname, idx_scan
+FROM pg_stat_user_indexes
+WHERE tablename = 'ofac_parties'
+ORDER BY idx_scan DESC;
+
+-- 重建索引
+REINDEX INDEX idx_parties_name_tsv;
+
+-- 更新统计信息
+ANALYZE ofac_parties;
+```
+
+## 性能优化
+
+### EXPLAIN 分析
+```sql
+-- 分析查询计划
+EXPLAIN ANALYZE
+SELECT * FROM ofac_parties
+WHERE to_tsvector('simple', primary_name) 
+    @@ plainto_tsquery('simple', 'search term')
+LIMIT 20;
+```
+
+### 常见优化技巧
+1. **确保索引生效**: 查询条件与索引定义完全一致
+2. **避免全表扫描**: 使用 WHERE 子句和索引
+3. **限制返回行数**: 使用 LIMIT
+4. **分页查询**: LIMIT + OFFSET（注意大偏移量性能问题）
+5. **连接优化**: 只 JOIN 必要的表，避免过度关联
+
+## 数据库维护
+
+### 定期维护任务
+```sql
+-- 清理死元组并更新统计信息
+VACUUM ANALYZE ofac_parties;
+
+-- 完全清理（需要较长时间）
+VACUUM FULL ofac_parties;
+
+-- 更新统计信息
+ANALYZE ofac_parties;
+```
+
+### 备份与恢复
+```bash
+# 备份数据库
+pg_dump -h localhost -U llIlIlIll -d orionx > backup_$(date +%Y%m%d).sql
+
+# 备份单个表
+pg_dump -h localhost -U llIlIlIll -d orionx -t ofac_parties > parties_backup.sql
+
+# 恢复数据库
+psql -h localhost -U llIlIlIll -d orionx < backup.sql
+```
+
+## 数据库初始化
+
+```bash
+cd /path/to/orionx
+source venv/bin/activate
+
+# 方法1：使用 init_db.py
+python database/init_db.py
+
+# 方法2：直接执行 SQL
+psql -h localhost -p 5432 -U llIlIlIll -d orionx -f database/schema_new.sql
+```
+
+## 常见问题
+
+### 连接池耗尽
+如果出现 "连接池已满" 错误：
+1. 检查是否有未释放的连接（使用 `with` 语句）
+2. 增加连接池大小（`max_pool_size`）
+3. 减少并发请求数量
+
+### 慢查询
+1. 使用 `EXPLAIN ANALYZE` 分析查询计划
+2. 确保相关字段已创建索引
+3. 检查是否需要更新统计信息（`ANALYZE`）
+4. 考虑分页或限制返回行数

@@ -1,0 +1,242 @@
+---
+globs: backend/**/*.py,src/**/*.py
+description: FastAPI 后端开发规范
+---
+
+# FastAPI 后端开发规则
+
+## 文件结构约定
+
+### 路由层 (Routers)
+位置: `backend/routers/*.py`
+
+```python
+"""
+模块功能描述（中文）
+Module Description
+"""
+from fastapi import APIRouter, Query, HTTPException
+from typing import Optional
+from loguru import logger
+
+from backend.models.schemas import RequestModel, ResponseModel
+from backend.services.service_name import ServiceClass
+
+router = APIRouter(prefix="/prefix", tags=["Tag"])
+service = ServiceClass()
+
+@router.post("/endpoint", response_model=ResponseModel)
+async def endpoint_name(request: RequestModel):
+    """
+    端点功能描述（中文）
+    
+    - **param1**: 参数说明
+    - **param2**: 参数说明
+    """
+    try:
+        result = await service.method(request)
+        return ResponseModel(status="success", data=result)
+    except Exception as e:
+        logger.error(f"操作失败: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+```
+
+### 服务层 (Services)
+位置: `backend/services/*.py`
+
+**重要**: 
+- 所有数据库操作必须使用 `with db_manager.get_cursor()` 确保连接释放
+- 每个数据库操作完成后连接自动归还连接池
+
+```python
+"""
+服务层功能描述（中文）
+Service Layer Description
+"""
+from typing import Dict, List, Optional
+from loguru import logger
+
+from backend.database.connection import db_manager
+from backend.models.schemas import DataModel
+
+class ServiceName:
+    """服务类说明"""
+    
+    def __init__(self):
+        self.db = db_manager
+    
+    async def method_name(self, param: str) -> Dict:
+        """
+        方法功能描述
+        
+        Args:
+            param: 参数说明
+        
+        Returns:
+            结果说明
+        """
+        logger.info(f"执行操作: param={param}")
+        
+        with db_manager.get_cursor() as cur:
+            cur.execute("SELECT * FROM table WHERE column = %s", (param,))
+            result = cur.fetchone()
+        
+        # 连接已自动释放
+        return dict(result) if result else {}
+```
+
+### 数据模型 (Schemas)
+位置: `backend/models/schemas.py`
+
+```python
+from pydantic import BaseModel, Field, ConfigDict
+from typing import Optional
+from datetime import datetime
+
+class RequestModel(BaseModel):
+    """请求模型说明"""
+    field1: str = Field(..., description="字段说明")
+    field2: Optional[str] = Field(None, description="可选字段")
+    
+class ResponseData(BaseModel):
+    """响应数据模型"""
+    id: int
+    name: str
+    created_at: datetime
+    
+    model_config = ConfigDict(from_attributes=True)
+
+class ResponseModel(BaseModel):
+    """标准响应模型"""
+    status: str = "success"
+    data: ResponseData
+    message: str = ""
+```
+
+## 数据库操作规范
+
+### ✅ 正确的连接管理
+```python
+# 单次查询
+with db_manager.get_cursor() as cur:
+    cur.execute("SELECT * FROM table")
+    result = cur.fetchall()
+# 连接自动释放
+
+# 多次查询（分别获取连接）
+with db_manager.get_cursor() as cur:
+    cur.execute("SELECT COUNT(*) FROM table1")
+    count1 = cur.fetchone()
+
+with db_manager.get_cursor() as cur:
+    cur.execute("SELECT COUNT(*) FROM table2")
+    count2 = cur.fetchone()
+```
+
+### ❌ 错误的做法
+```python
+# 错误：长时间持有连接
+cur = db_manager.get_cursor()
+cur.execute("SELECT * FROM table")
+# ... 其他操作 ...
+result = cur.fetchall()
+# 连接未释放！
+
+# 错误：不使用 with 语句
+cur = db_manager.get_cursor()
+cur.execute("SELECT * FROM table")
+result = cur.fetchall()
+cur.close()  # 手动关闭容易遗漏
+```
+
+## 类型提示规范
+
+### Python 3.9 兼容性
+```python
+# ✅ 正确：使用 Optional
+from typing import Optional, List, Dict
+
+def function(param: Optional[str] = None) -> Optional[Dict]:
+    pass
+
+# ❌ 错误：使用 | 运算符（需要 Python 3.10+）
+def function(param: str | None = None) -> dict | None:
+    pass
+```
+
+## 错误处理规范
+
+### 分层错误处理
+```python
+# Service 层：抛出明确的异常
+class ServiceError(Exception):
+    pass
+
+async def service_method():
+    if not valid:
+        raise ServiceError("数据验证失败")
+
+# Router 层：捕获并转换为 HTTP 响应
+@router.post("/endpoint")
+async def endpoint():
+    try:
+        result = await service.method()
+        return {"status": "success", "data": result}
+    except ServiceError as e:
+        logger.warning(f"业务错误: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"系统错误: {e}")
+        raise HTTPException(status_code=500, detail="内部服务器错误")
+```
+
+## 日志规范
+
+```python
+from loguru import logger
+
+# ✅ 使用 Loguru
+logger.info("操作成功: {}", param)
+logger.warning("警告信息: {}", detail)
+logger.error("错误发生: {}", error)
+logger.debug("调试信息: {}", debug_data)
+
+# ❌ 不使用 print
+print("操作成功")  # 错误！
+```
+
+## API 文档规范
+
+确保每个端点都有完整的文档字符串：
+
+```python
+@router.post(
+    "/endpoint",
+    response_model=ResponseModel,
+    summary="端点简短描述",
+    description="端点详细描述，支持 Markdown"
+)
+async def endpoint(request: RequestModel):
+    """
+    端点功能完整说明
+    
+    - **field1**: 参数说明
+    - **field2**: 参数说明
+    
+    返回数据结构说明
+    """
+    pass
+```
+
+## 启动与测试
+
+### 开发模式启动
+```bash
+cd /path/to/orionx
+source venv/bin/activate
+uvicorn backend.main:app --reload --port 8000
+```
+
+### API 文档访问
+- Swagger UI: http://localhost:8000/docs
+- ReDoc: http://localhost:8000/redoc
